@@ -1902,6 +1902,16 @@ class OdpPriorita(db.Model):
     )
 
 
+class OdpPianificazione(db.Model):
+    __tablename__ = "odp_pianificazione"
+
+    IdDocumento = db.Column(db.Text, primary_key=True)
+    IdRiga = db.Column(db.Text, primary_key=True)
+    Fase = db.Column(db.Text, primary_key=True)
+    giorno = db.Column(db.Date, nullable=False)
+    operatore_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"))
+
+
 class ProductionCapacityCalendar(db.Model):
     __tablename__ = "production_capacity_calendar"
 

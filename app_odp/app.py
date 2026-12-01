@@ -3,7 +3,7 @@ from flask_login import LoginManager
 from .filters import register_filters
 from app_odp.services.operator_identity import display_username
 from app_odp.operator_session import active_user, active_policy, active_token
-from app_odp.models import db, Permissions, User
+from app_odp.models import OdpPianificazione, db, Permissions, User
 from app_odp import (
     logistica_models,
     serbatoi_models,
@@ -14,6 +14,7 @@ from app_odp import (
 )
 from app_odp.auth import auth_bp, load_active_user
 from app_odp.routes import main_bp
+from app_odp.routes_modules import pianificazione
 import tomllib
 from flask_login import current_user
 from app_odp.policy.policy import RbacPolicy
@@ -23,7 +24,7 @@ import logging
 import os
 from uuid import uuid4
 from zoneinfo import ZoneInfo
-from sqlalchemy import event, inspect
+from sqlalchemy import event, inspect, text
 from sqlalchemy.engine import Engine, URL
 from app_odp.production_sandbox import install_production_sandbox
 
@@ -40,6 +41,18 @@ def _apply_sqlite_pragmas(engine: Engine) -> None:
             cursor.execute("PRAGMA foreign_keys=ON;")
         finally:
             cursor.close()
+
+
+def _ensure_pianificazione_schema() -> None:
+    with db.engine.begin() as connection:
+        connection.execute(text("BEGIN IMMEDIATE"))
+        OdpPianificazione.__table__.create(connection, checkfirst=True)
+        columns = inspect(connection).get_columns("odp_pianificazione")
+        if not any(column["name"] == "operatore_id" for column in columns):
+            connection.execute(text(
+                "ALTER TABLE odp_pianificazione ADD COLUMN "
+                "operatore_id INTEGER REFERENCES users(id) ON DELETE SET NULL"
+            ))
 
 
 def _ensure_priorita_schema() -> None:
@@ -710,6 +723,7 @@ def _ensure_builtin_permissions() -> None:
         "utente_imballi": "Consultazione Vendite e conferma imballo macchine",
         "utente_amministrazione": "Gestione delle note per produzione negli ordini cliente",
         "storico_ordini": "Storico ordini",
+        "pianificazione_produzione": "Pianificazione degli ordini per gli operatori del reparto",
         "scorte_segnalazione_libera": ("Segnalazione scorte con testo libero"),
         "all_serbatoi": "Serbatoi: accesso a tutte le sezioni",
         "produzione_serbatoi": "Serbatoi: ordini cliente, ODP e stock, spedizioni e controllo qualità",
@@ -949,6 +963,7 @@ def create_app(*, sandbox_db_paths=None):
             _ensure_logistica_schema()
             _ensure_manutenzioni_schema()
             _ensure_builtin_permissions()
+        _ensure_pianificazione_schema()
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(main_bp)

@@ -329,8 +329,9 @@
 
                     appendTextCell(tr, row.rif_ordine);
                     const hasErpLine = row.num_progr_riga && row.num_progr_riga !== "-";
-                    const lineLabel = hasErpLine ? row.num_progr_riga :
-                        (row.id_riga ? `ID riga ${row.id_riga}` : "Non disponibile");
+                    const rowId = String(row.id_riga ?? "").trim();
+                    const displayRowId = /^\d+$/.test(rowId) ? `${rowId}.0` : rowId;
+                    const lineLabel = hasErpLine ? row.num_progr_riga : displayRowId || "Non disponibile";
                     appendTextCell(tr, lineLabel, "text-nowrap fw-semibold");
                     appendArticleCell(tr, row);
                     appendTextCell(tr, row.tipo);

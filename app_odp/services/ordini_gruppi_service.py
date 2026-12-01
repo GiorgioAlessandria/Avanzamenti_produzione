@@ -20,7 +20,7 @@ from app_odp.services.order_helpers import (
 from app_odp.services.ordini_service import _fase_corrente_for_export
 from app_odp.services.kpi_service import _kpi_active_value_from_list
 from datetime import datetime
-from sqlalchemy import update
+from sqlalchemy import tuple_, update
 from werkzeug.exceptions import HTTPException
 from decimal import Decimal, ROUND_HALF_UP
 import json
@@ -50,7 +50,7 @@ from app_odp.services.ordini_runtime_service import (
     _ensure_operator_can_activate_group,
     _ensure_order_not_active_for_other_operator,
 )
-from app_odp.services.ordini_query_service import _base_odp_query
+from app_odp.services.ordini_query_service import _base_odp_query, _filter_ordini_assegnati
 from app_odp.services.home_service import _get_visible_odp_by_key, _home_reparto_config_for_ordine
 from app_odp.services.lct_service import uses_lct_home
 from app_odp.services.erp_export_service import (
@@ -1781,6 +1781,11 @@ def _get_group_or_error(group_uid: str) -> OdpWorkGroup:
     group = OdpWorkGroup.query.filter_by(GroupUid=_norm_text(group_uid)).first()
     if group is None:
         raise ValueError("Gruppo ordini non trovato.")
+    keys = [(member.IdDocumento, member.IdRiga) for member in _members_for_closure(group)]
+    if keys:
+        orders = InputOdp.query.filter(tuple_(InputOdp.IdDocumento, InputOdp.IdRiga).in_(keys))
+        if _filter_ordini_assegnati(orders, _current_user_id()).count() != orders.count():
+            raise ValueError("Gruppo ordini non disponibile.")
     return group
 
 

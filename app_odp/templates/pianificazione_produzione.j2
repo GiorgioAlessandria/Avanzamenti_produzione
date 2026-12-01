@@ -1,0 +1,179 @@
+{% extends "base.j2" %}
+{% block title %}Pianificazione produzione{% endblock %}
+
+{% macro minutes(value) %}
+    {% if 0 < value < 0.1 %}&lt;0,1 min{% else %}{{ ('%.1f'|format(value)).replace('.', ',') }} min{% endif %}
+{% endmacro %}
+
+{% macro order_table(rows, in_calendar=false) %}
+    <div class="table-responsive">
+        <table class="table table-sm table-striped align-middle mb-0">
+            <thead>
+                <tr>
+                    <th scope="col">Ordine</th>
+                    <th scope="col">Articolo</th>
+                    <th scope="col">Fase</th>
+                    <th scope="col">Stato</th>
+                    <th scope="col">Scadenza ERP</th>
+                    <th scope="col">Tempo produzione</th>
+                    <th scope="col">Giorno</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                    <tr>
+                        <th scope="row">{{ row.riferimento }}</th>
+                        <td>
+                            {% for rif, riga, articolo, descrizione, fase, durata in row.dettagli %}
+                                <div>
+                                    {{ rif }} · {{ riga }} · {{ articolo or '—' }}
+                                    {% if row.gruppo %} · Fase {{ fase }} · {{ minutes(durata) }}{% endif %}
+                                </div>
+                                {% if descrizione %}<div class="small text-muted">{{ descrizione }}</div>{% endif %}
+                            {% endfor %}
+                        </td>
+                        <td>{{ row.fase if not row.gruppo else '—' }}</td>
+                        <td>
+                            {{ row.stato or '—' }}
+                            {% if row.piano_parziale %}<div class="text-warning-emphasis">Assegnazione da completare</div>{% endif %}
+                        </td>
+                        <td>{{ row.scadenza.strftime('%d/%m/%Y') if row.scadenza else '—' }}</td>
+                        <td>
+                            {% if row.minuti > 0 %}
+                                {{ minutes(row.minuti) }}
+                            {% endif %}
+                            {% if row.zero_count %}
+                                <span class="badge text-bg-danger">Allarme · {{ row.zero_count }} a 0 min</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if operator_filter %}
+                                <form method="post" class="d-flex flex-wrap gap-1">
+                                    {% if tab_session %}<input type="hidden" name="tab_session" value="{{ tab_session }}">{% endif %}
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                    <input type="hidden" name="documento" value="{{ row.ordine.IdDocumento }}">
+                                    <input type="hidden" name="riga" value="{{ row.ordine.IdRiga }}">
+                                    <input type="hidden" name="fase" value="{{ row.fase }}">
+                                    <input type="hidden" name="gruppo" value="{{ row.gruppo }}">
+                                    <input type="date" name="giorno" required
+                                           class="form-control form-control-sm w-auto"
+                                           value="{{ row.giorno.isoformat() if row.giorno else '' }}"
+                                           aria-label="Giorno per {{ row.riferimento }}, riga {{ row.ordine.IdRiga }}">
+                                    <button class="btn btn-sm btn-primary" type="submit">{{ 'Salva' if in_calendar else 'Assegna' }}</button>
+                                    {% if row.ha_piano %}
+                                        <button class="btn btn-sm btn-outline-secondary" type="submit"
+                                                name="rimuovi" value="1" formnovalidate>Rimuovi</button>
+                                    {% endif %}
+                                </form>
+                            {% else %}
+                                Nessun operatore disponibile
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% endmacro %}
+
+{% block content %}
+    <main class="container-fluid my-4">
+        <h1 class="h2 mb-3">Pianificazione produzione</h1>
+        {% if not departments %}
+            <p class="alert alert-warning">Nessun reparto abilitato per questo utente.</p>
+        {% else %}
+            <div class="d-flex flex-wrap align-items-end gap-3 mb-3">
+                <form method="get" class="d-flex flex-wrap align-items-end gap-2">
+                    {% if tab_session %}<input type="hidden" name="tab_session" value="{{ tab_session }}">{% endif %}
+                    <input type="hidden" name="settimana" value="{{ monday.isoformat() }}">
+                    <div>
+                        <label class="form-label" for="reparto">Reparto</label>
+                        <select class="form-select" id="reparto" name="reparto">
+                            {% for code, label in departments %}
+                                <option value="{{ code }}" {% if code == reparto %}selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    {% if departments|length > 1 %}
+                        <button type="submit" class="btn btn-outline-secondary">Cambia reparto</button>
+                    {% endif %}
+                </form>
+
+                <form method="get" class="d-flex flex-wrap align-items-end gap-2">
+                    {% if tab_session %}<input type="hidden" name="tab_session" value="{{ tab_session }}">{% endif %}
+                    <input type="hidden" name="reparto" value="{{ reparto }}">
+                    <div>
+                        <label class="form-label" for="settimana">Data della settimana</label>
+                        <input class="form-control" type="date" id="settimana" name="settimana" value="{{ monday.isoformat() }}" required>
+                    </div>
+                    <div>
+                        <label class="form-label" for="operatore">Calendario operatore</label>
+                        <select class="form-select" id="operatore" name="operatore" {% if not operators %}disabled{% endif %}>
+                            {% for id, name in operators.items() %}
+                                <option value="{{ id }}" {% if id == operator_filter %}selected{% endif %}>{{ name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <button type="submit" class="btn btn-primary" {% if not operators %}disabled{% endif %}>Mostra</button>
+                </form>
+            </div>
+
+            {% if not operator_filter %}
+                <p class="alert alert-warning">Nessun operatore assegnato al responsabile per questo reparto.</p>
+            {% else %}
+            {% if zero_count %}
+                <div class="alert alert-danger" role="alert">
+                    <strong>Allarme tempo di produzione.</strong>
+                    {{ zero_count }} {{ 'fase visibile ha' if zero_count == 1 else 'fasi visibili hanno' }} un tempo di produzione pari a 0 min. Verifica i dati negli ordini.
+                </div>
+            {% endif %}
+
+            <section class="card mb-4" aria-labelledby="titolo-ordini">
+                <div class="card-header">
+                    <h2 class="h5 mb-0" id="titolo-ordini">Ordini da assegnare</h2>
+                </div>
+                {% if backlog %}
+                    {{ order_table(backlog) }}
+                {% else %}
+                    <p class="text-muted p-3 mb-0">Nessuna fase da assegnare per questo reparto.</p>
+                {% endif %}
+            </section>
+
+            <section class="card mb-4" aria-labelledby="titolo-settimana">
+                <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <h2 class="h5 mb-0" id="titolo-settimana">
+                        Calendario di {{ operators[operator_filter] }} dal {{ monday.strftime('%d/%m/%Y') }} al {{ sunday.strftime('%d/%m/%Y') }}
+                    </h2>
+                    <nav aria-label="Navigazione settimanale" class="d-flex gap-2">
+                        {% if previous_week %}
+                            <a class="btn btn-sm btn-outline-secondary"
+                               href="{{ operator_url_for('main.pianificazione_produzione', settimana=previous_week.isoformat(), reparto=reparto, operatore=operator_filter) }}">Precedente</a>
+                        {% endif %}
+                        {% if next_week %}
+                            <a class="btn btn-sm btn-outline-secondary"
+                               href="{{ operator_url_for('main.pianificazione_produzione', settimana=next_week.isoformat(), reparto=reparto, operatore=operator_filter) }}">Successiva</a>
+                        {% endif %}
+                    </nav>
+                </div>
+                {% set weekday_names = ('Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica') %}
+                <div class="list-group list-group-flush">
+                    {% for day in days %}
+                        {% set rows = calendar.get(day, []) %}
+                        <div class="list-group-item">
+                            <h3 class="h6 mb-2">
+                                {{ weekday_names[day.weekday()] }} {{ day.strftime('%d/%m') }}
+                                {% if rows %}<span class="text-muted">· {{ minutes(rows|sum(attribute='minuti')) }} pianificati</span>{% endif %}
+                            </h3>
+                            {% if rows %}
+                                {{ order_table(rows, true) }}
+                            {% else %}
+                                <p class="small text-muted mb-0">Nessun ordine assegnato.</p>
+                            {% endif %}
+                        </div>
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
+        {% endif %}
+    </main>
+{% endblock %}
