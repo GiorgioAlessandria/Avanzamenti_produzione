@@ -275,7 +275,7 @@
                             <span>Segnala scorta</span>
                         </button>
                     {% endif %}
-                    {% if active_tab|default('') == 'montaggio' %}
+                    {% if visible_policy and visible_policy.can('home') %}
                         <button class="btn btn-sm btn-outline-secondary d-flex align-items-center gap-2 text-nowrap"
                                 type="button"
                                 data-bs-toggle="modal"
@@ -384,6 +384,12 @@
                 <div id="ricerca-articolo-feedback"
                      class="alert d-none"
                      role="alert"></div>
+                {% if visible_policy and visible_policy.can('home') %}
+                    <button id="btn-ricerca-articolo-ristampa" type="button"
+                            class="btn btn-outline-secondary mb-3" hidden>
+                        Cerca nello storico etichette
+                    </button>
+                {% endif %}
 
                 <div id="ricerca-articolo-loading"
                      class="d-none mb-3">
@@ -590,6 +596,10 @@
                 <div id="etichetta-generata-feedback"
                      class="alert d-none text-start"
                      role="alert"></div>
+                <div id="etichetta-generata-lotti" class="mb-3 text-start" hidden>
+                    <label class="form-label" for="etichetta-generata-lotto">Lotto da stampare</label>
+                    <select class="form-select" id="etichetta-generata-lotto"></select>
+                </div>
 
                 <img id="img-etichetta-generata"
                      src=""
@@ -665,6 +675,7 @@
                             <th>Descrizione</th>
                             <th>Lotto</th>
                             <th class="text-end">Quantità</th>
+                            <th>Etichetta</th>
                             <th class="text-center">Anteprima</th>
                             <th class="text-center">Stampa</th>
                         </tr>
@@ -983,6 +994,7 @@
             const varianteEl = document.getElementById("ricerca-articolo-variante");
             const btnCerca = document.getElementById("btn-ricerca-articolo-cerca");
             const btnReset = document.getElementById("btn-ricerca-articolo-reset");
+            const btnRistampa = document.getElementById("btn-ricerca-articolo-ristampa");
 
             const feedbackEl = document.getElementById("ricerca-articolo-feedback");
             const loadingEl = document.getElementById("ricerca-articolo-loading");
@@ -1016,6 +1028,7 @@
             function resetResults() {
                 feedbackEl.className = "alert d-none";
                 feedbackEl.textContent = "";
+                if (btnRistampa) btnRistampa.hidden = true;
 
                 loadingEl.classList.add("d-none");
                 resultsEl.classList.add("d-none");
@@ -1130,6 +1143,10 @@
                             data.message || "Il codice inserito è errato oppure non è presente a gestionale.",
                             "warning"
                         );
+                        if (btnRistampa) {
+                            btnRistampa.dataset.codice = codArt;
+                            btnRistampa.hidden = false;
+                        }
                         return;
                     }
 
@@ -1181,6 +1198,19 @@
 
             btnCerca.addEventListener("click", eseguiRicerca);
             btnReset.addEventListener("click", resetAll);
+            btnRistampa?.addEventListener("click", () => {
+                const ristampa = document.getElementById("modalRistampaEtichette");
+                const campoCodice = document.getElementById("ristampa-etichette-codart");
+                const cerca = document.getElementById("btn-ristampa-etichette-cerca");
+                const codice = btnRistampa.dataset.codice;
+                if (!ristampa || !campoCodice || !cerca || !codice) return;
+                modalEl.addEventListener("hidden.bs.modal", () => {
+                    campoCodice.value = codice;
+                    bootstrap.Modal.getOrCreateInstance(ristampa).show();
+                    cerca.click();
+                }, {once: true});
+                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            });
             if (imageOpenEl && fullscreenImageEl) {
                 imageOpenEl.addEventListener("click", function () {
                     if (!fullscreenImageEl.src) return;
@@ -1951,7 +1981,19 @@
             }
         }
 
-        window.showGeneratedLabel = function (labelUrl) {
+        window.showClosureLabels = function (result, leavingModal = null) {
+            const labels = (result.results || [result]).flatMap(row => row.etichette_moca || []);
+            const distinct = [...new Map(labels.map(label => [
+                label.unitaria ? label.url : JSON.stringify([label.codice, label.lotto]), label,
+            ])).values()];
+            const url = distinct[0]?.url || result.label_url;
+            if (!url) return;
+            const show = () => window.showGeneratedLabel(url, distinct);
+            if (leavingModal) leavingModal.addEventListener("hidden.bs.modal", show, {once: true});
+            else show();
+        };
+
+        window.showGeneratedLabel = function (labelUrl, labels = []) {
             if (!labelUrl) {
                 console.error("URL etichetta mancante.");
                 return;
@@ -1974,37 +2016,42 @@
                 return;
             }
 
-            const filename = filenameFromLabelUrl(labelUrl);
-            const logId = logIdFromLabelUrl(labelUrl);
-            const separator = labelUrl.includes("?") ? "&" : "?";
-            const imgUrl = labelUrl.startsWith("data:")
-                ? labelUrl
-                : `${labelUrl}${separator}_=${Date.now()}`;
-
-            imgEl.classList.add("d-none");
-            imgEl.removeAttribute("src");
-
-            imgEl.onload = function () {
-                imgEl.classList.remove("d-none");
-            };
-
-            imgEl.onerror = function () {
+            const renderLabel = url => {
+                const filename = filenameFromLabelUrl(url);
+                const logId = logIdFromLabelUrl(url);
+                const label = labels.find(item => item.url === url);
+                const copieNonValide = label?.unitaria && label.copie == null;
+                const separator = url.includes("?") ? "&" : "?";
+                const imgUrl = url.startsWith("data:") ? url : `${url}${separator}_=${Date.now()}`;
                 imgEl.classList.add("d-none");
+                imgEl.onload = () => {
+                    imgEl.classList.remove("d-none");
+                    printBtnEl.disabled = copieNonValide || (!filename && !logId);
+                };
+                imgEl.onerror = () => setLabelFeedback(
+                    feedbackEl, "Impossibile caricare l'anteprima dell'etichetta.", "danger",
+                );
+                openLinkEl.href = url;
+                printBtnEl.dataset.filename = filename;
+                printBtnEl.dataset.logId = logId;
+                printBtnEl.textContent = label?.copie > 1 ? `Stampa ${label.copie} etichette` : "Stampa etichetta";
+                printBtnEl.disabled = true;
                 setLabelFeedback(
                     feedbackEl,
-                    "Impossibile caricare l'anteprima dell'etichetta.",
-                    "danger"
+                    copieNonValide ? "La stampa per pezzo richiede una quantità conforme prodotta intera e positiva." : "",
+                    "warning",
                 );
-                console.error("Errore caricamento anteprima etichetta", imgUrl);
+                imgEl.src = imgUrl;
             };
 
-            imgEl.src = imgUrl;
-            openLinkEl.href = labelUrl;
-            printBtnEl.dataset.filename = filename;
-            printBtnEl.dataset.logId = logId;
-            printBtnEl.disabled = !filename && !logId;
-            setLabelFeedback(feedbackEl, "");
-
+            const picker = document.getElementById("etichetta-generata-lotto");
+            picker.replaceChildren(...labels.map(label => new Option(
+                [label.codice, label.lotto, label.unitaria ? label.riferimento : ""]
+                    .filter(Boolean).join(" · "), label.url,
+            )));
+            picker.parentElement.hidden = labels.length < 2;
+            picker.onchange = () => renderLabel(picker.value);
+            renderLabel(labelUrl);
             bootstrap.Modal.getOrCreateInstance(modalEl).show();
         };
 
@@ -2063,8 +2110,8 @@
                 if (!items || !items.length) {
                     tbodyEl.innerHTML = `
                     <tr>
-                        <td colspan="7" class="text-center text-muted">
-                            Nessuna etichetta trovata.
+                        <td colspan="8" class="text-center text-muted">
+                            Nessun lotto prodotto nello storico per i criteri inseriti.
                         </td>
                     </tr>
                 `;
@@ -2077,7 +2124,11 @@
                     const logId = row.log_id || "";
                     const fileExists = row.file_exists !== false;
                     const previewDisabled = (!fileExists || !labelUrl) ? "disabled" : "";
-                    const printDisabled = !logId ? "disabled" : "";
+                    const printDisabled = !logId || (row.unitaria && row.copie == null) ? "disabled" : "";
+                    const printAction = row.copie > 1 ? `Stampa ${row.copie} etichette` : "Stampa";
+                    const modello = row.modello_etichetta === "moca_componente"
+                        ? `MOCA 80 × 30 mm · ${row.unitaria ? "Per pezzo" : "Totale per lotto"}`
+                        : "Standard";
 
                     return `
                     <tr>
@@ -2086,10 +2137,13 @@
                         <td>${escapeHtmlLabel(row.descrizione)}</td>
                         <td>${escapeHtmlLabel(row.lotto)}</td>
                         <td class="text-end">${escapeHtmlLabel(row.quantita)}</td>
+                        <td>${escapeHtmlLabel(modello)}</td>
                         <td class="text-center">
                             <button type="button"
                                     class="btn btn-sm btn-outline-secondary js-preview-etichetta"
                                     data-url="${escapeHtmlLabel(labelUrl)}"
+                                    data-unitaria="${row.unitaria === true ? "1" : ""}"
+                                    data-copie="${escapeHtmlLabel(row.copie ?? "")}"
                                     ${previewDisabled}>
                                 Anteprima
                             </button>
@@ -2100,7 +2154,7 @@
                                     data-log-id="${escapeHtmlLabel(logId)}"
                                     data-filename="${escapeHtmlLabel(filename)}"
                                     ${printDisabled}>
-                                Stampa
+                                ${escapeHtmlLabel(printAction)}
                             </button>
                         </td>
                     </tr>
@@ -2134,7 +2188,8 @@
                         headers: {
                             "X-Requested-With": "XMLHttpRequest"
                         },
-                        credentials: "same-origin"
+                        credentials: "same-origin",
+                        cache: "no-store"
                     });
 
                     const data = await resp.json();
@@ -2200,7 +2255,11 @@
                     }
 
                     setTimeout(() => {
-                        window.showGeneratedLabel(url);
+                        const copie = previewBtn.dataset.copie;
+                        window.showGeneratedLabel(url, [{
+                            url, unitaria: previewBtn.dataset.unitaria === "1",
+                            copie: copie ? Number(copie) : null,
+                        }]);
                     }, 150);
 
                     return;

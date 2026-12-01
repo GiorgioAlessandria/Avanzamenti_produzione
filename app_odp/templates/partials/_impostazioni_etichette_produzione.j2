@@ -1,0 +1,63 @@
+{% macro association_form(association=none) %}
+    <form method="post" action="{{ operator_url_for('main.impostazioni_etichette_produzione') }}"
+          class="row g-3 align-items-end">
+        <input type="hidden" name="csrf_token" value="{{ etichette_produzione_csrf }}">
+        {% if association %}
+            <input type="hidden" name="id" value="{{ association.id }}">
+        {% endif %}
+        <label class="col-md-4">Codice di produzione
+            <input class="form-control" name="codice_produzione" maxlength="120" required
+                   value="{{ association.codice_produzione if association else '' }}">
+        </label>
+        <label class="col-md-4">Modello di etichetta
+            <select class="form-select" name="modello" required>
+                {% for code, label in modelli_etichette_produzione.items() %}
+                    <option value="{{ code }}" {% if association and association.modello == code %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="col-md-4">Modalità di stampa
+            <select class="form-select" name="modalita_stampa" required>
+                <option value="totale" {% if not association or not association.una_per_componente %}selected{% endif %}>Un’etichetta totale per lotto</option>
+                <option value="unitaria" {% if association and association.una_per_componente %}selected{% endif %}>Un’etichetta per componente conforme</option>
+            </select>
+        </label>
+        <label class="col-md-4">Ragione sociale
+            <input class="form-control" name="ragione_sociale" maxlength="200" required
+                   value="{{ association.ragione_sociale if association else '' }}">
+        </label>
+        <label class="col-md">Indirizzo di produzione
+            <input class="form-control" name="indirizzo_produzione" maxlength="240" required
+                   value="{{ association.indirizzo_produzione if association else '' }}">
+        </label>
+        <div class="col-md-auto d-flex gap-2">
+            <button type="submit" name="azione" value="salva" class="btn btn-primary">
+                {{ 'Salva modifiche' if association else 'Aggiungi associazione' }}
+            </button>
+            {% if association %}
+                <button type="submit" name="azione" value="rimuovi" formnovalidate
+                        class="btn btn-outline-danger">Rimuovi</button>
+            {% endif %}
+        </div>
+    </form>
+{% endmacro %}
+
+<section class="card mb-4" id="etichette-produzione">
+    <div class="card-body">
+        <h2 class="h5">Associazioni etichette di produzione</h2>
+        <p class="text-muted">Il codice e il nuovo lotto provengono dall’articolo prodotto nell’avanzamento.</p>
+        {% for category, message in get_flashed_messages(with_categories=true, category_filter=['etichette-error', 'etichette-success']) %}
+            <div class="alert {{ 'alert-danger' if category == 'etichette-error' else 'alert-success' }}" role="status">{{ message }}</div>
+        {% endfor %}
+        {% for association in associazioni_etichette %}
+            <details class="border rounded p-3 mb-2">
+                <summary class="fw-semibold">{{ association.codice_produzione }} · {{ modelli_etichette_produzione[association.modello] }}</summary>
+                <div class="mt-3">{{ association_form(association) }}</div>
+            </details>
+        {% endfor %}
+        <div class="border rounded p-3 mt-3">
+            <h3 class="h6">Nuova associazione</h3>
+            {{ association_form() }}
+        </div>
+    </div>
+</section>

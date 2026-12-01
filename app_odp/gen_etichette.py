@@ -3,8 +3,9 @@
 # -*- coding: utf-8 -*-
 import qrcode
 import qrcode.constants
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 import os
+from pathlib import Path
 
 
 def mm_to_px(mm: float, dpi: int) -> int:
@@ -118,3 +119,55 @@ def gen_etichette(
     lotto_y = h_px - padding - font_lotto_size
     d.text((text_x, lotto_y), f"LOTTO {lotto}", font=font_lotto, fill=0)
     return img
+
+
+def gen_etichetta_componente_moca(
+    codice: str, lotto: str, dpi: int, font_path: str, *,
+    ragione_sociale: str, indirizzo_produzione: str,
+) -> Image.Image:
+    def px(mm):
+        return mm_to_px(mm, dpi)
+
+    assets = Path(__file__).with_name("static") / "assets" / "img"
+    image = Image.new("L", (px(80), px(30)), 255)
+    image.info["dpi"] = (dpi, dpi)
+    draw = ImageDraw.Draw(image)
+
+    for filename, center_x_mm, width_mm, height_mm in (
+        ("simbolo_bernardi.png", 8, 9, 9),
+        ("moca_bicchiere_forchetta.png", 74, 8, 8),
+    ):
+        with Image.open(assets / filename) as source:
+            rgba = source.convert("RGBA")
+            logo = Image.new("L", rgba.size, 255)
+            logo.paste(rgba.convert("L"), mask=rgba.getchannel("A"))
+        logo = ImageOps.contain(logo, (px(width_mm), px(height_mm)), Image.Resampling.LANCZOS)
+        logo = logo.point(lambda value: 0 if value < 200 else 255)
+        image.paste(logo, (px(center_x_mm) - logo.width // 2, px(10.5) - logo.height // 2))
+
+    def write_value(value, label, left_mm, right_mm, center_y_mm, size_mm, max_lines=1):
+        if not value.strip() or any(char in value for char in "\r\n\t"):
+            raise ValueError(f"{label}: inserire un valore non vuoto su una riga.")
+        box_width = px(right_mm) - px(left_mm)
+        spacing = px(0.7)
+        for size in range(px(size_mm), max(1, px(1.7)) - 1, -1):
+            try:
+                font = ImageFont.truetype(font_path, size) if font_path else ImageFont.load_default(size)
+            except OSError:
+                font = ImageFont.load_default(size)
+            lines = invio_automatico(draw, value, font, box_width) if max_lines > 1 else value
+            left, top, right, bottom = draw.multiline_textbbox(
+                (0, 0), lines, font=font, spacing=spacing, align="center",
+            )
+            if lines.count("\n") < max_lines and right - left <= box_width:
+                x = px(left_mm) + (box_width - (right - left)) // 2 - left
+                y = px(center_y_mm) - (bottom - top) // 2 - top
+                draw.multiline_text((x, y), lines, font=font, fill=0, spacing=spacing, align="center")
+                return
+        raise ValueError(f"{label}: valore troppo lungo per l'etichetta 80 × 30 mm.")
+
+    write_value(codice, "Codice componente", 14, 41, 10.5, 4.5)
+    write_value(lotto, "Lotto", 43, 68, 10.5, 4.5)
+    write_value(ragione_sociale, "Ragione sociale", 3, 77, 20, 3.4)
+    write_value(indirizzo_produzione, "Indirizzo di produzione", 3, 77, 25, 2.8, max_lines=2)
+    return image

@@ -18,13 +18,25 @@
         </label></div>`;
     }
     function singleOutcome(rows, target) {
-        const rest = rows.filter(row => key(row) !== key(target));
-        const timed = rest.filter(row => mode(row) !== "ZERO");
-        const labels = rest.map(row => row.ordine || row.cod_art).join(", ");
+        return selectionOutcome(rows, [target]);
+    }
+    function selectionOutcome(rows, selected) {
+        if (!selected.length) return "Seleziona almeno un ordine da chiudere.";
+        const selectedKeys = new Set(selected.map(key));
+        const rest = rows.filter(row => !selectedKeys.has(key(row)));
         if (!rest.length) return "Il gruppo verrà terminato.";
-        if (rest.length === 1 || !timed.length) return `${labels}: ordini residui sospesi e gestibili singolarmente. Il gruppo verrà sciolto.`;
-        const state = rows[0]?.group_status === "In Sospeso" ? "sospeso" : "attivo";
-        return `Il gruppo resterà ${state} con ${rest.length} ordini, di cui ${rest.length - timed.length} mascherati.`;
+        if (rest.length === 1) return "L’ordine residuo sarà gestibile singolarmente.";
+        const timed = rest.filter(row => mode(row) !== "ZERO").length;
+        const type = !timed || timed === rest.length ? "multiplo" : timed === 1 ? "mascherato" : "misto";
+        return `I ${rest.length} ordini residui proseguiranno come gruppo ${type}.`;
+    }
+
+    function selectedRows(rows) {
+        const selected = new Set(Array.from(
+            document.querySelectorAll('#modal-workgroup-close-body [data-close-selected]:checked'),
+            input => input.value
+        ));
+        return rows.filter(row => selected.has(key(row)));
     }
 
     function stopMinutes() {
@@ -38,17 +50,16 @@
     }
 
     function mountClose(modal, rows) {
+        const enhanced = modal.dataset.enhancedWorkgroup === "1";
         modal.classList.add("wg-modal");
         modal.setAttribute("aria-labelledby", "modal-workgroup-close-title");
         const body = document.getElementById("modal-workgroup-close-body");
         const partialAllowed = rows.length > 0 && rows.every(row => !machine(row));
         body.insertAdjacentHTML("afterbegin", `<div class="wg-close-summary mb-3">
-            <div class="wg-eyebrow">REGISTRA PRODUZIONE</div>
-            <p class="mb-3">Quantità, scarti e lotti restano distinti per ogni ordine.</p>
-            <div class="row g-3">
+            ${enhanced ? `<div class="row g-3">
                 <div class="col-md-8"><label class="form-label fw-semibold" for="wg-close-mode">Modalità di avanzamento</label>
                     <select class="form-select" id="wg-close-mode">
-                        <option value="total">Termina tutti gli ordini del gruppo</option>
+                        <option value="total">Termina gli ordini selezionati</option>
                         ${partialAllowed ? '<option value="partial">Registra quantità parziali e sospendi il gruppo</option>' : ""}
                     </select>
                 </div>
@@ -56,37 +67,69 @@
                     <input class="form-control" id="wg-close-stop" type="number" min="0" step="1" value="0" required aria-describedby="wg-stop-help">
                 </div>
             </div>
-            <div id="wg-stop-help" class="small text-muted mt-2">Inserisci i minuti di fermo da sottrarre al gruppo. Indica solo fermi non già registrati.</div>
+            <div id="wg-stop-help" class="small text-muted mt-2">Inserisci i minuti di fermo da sottrarre al gruppo. Indica solo fermi non già registrati.</div>` : ""}
+            <div class="form-check mt-3">
+                <input type="checkbox" class="form-check-input" id="wg-close-select-all" checked>
+                <label class="form-check-label" for="wg-close-select-all">Seleziona tutti</label>
+            </div>
             <div class="wg-outcome mt-3" id="wg-close-outcome" role="status"></div>
         </div>`);
         const select = document.getElementById("wg-close-mode");
+        const selectAll = document.getElementById("wg-close-select-all");
         const confirm = document.getElementById("btn-workgroup-close-confirm");
-        const update = () => {
-            const partial = select.value === "partial";
-            body.querySelectorAll('[data-field="chiusura_parziale"]').forEach(input => { input.checked = partial; });
-            body.querySelectorAll(".js-workgroup-close-single").forEach(button => {
-                button.disabled = partial;
-                button.title = partial ? "La registrazione parziale riguarda tutto il gruppo" : "Chiudi totalmente solo questo ordine";
-            });
-            document.getElementById("wg-close-outcome").textContent = partial
-                ? "Le quantità dichiarate verranno avanzate. I residui resteranno nel gruppo sospeso, pronti per la ripresa."
-                : "Ogni ordine verrà avanzato separatamente sulla fase corrente. Il gruppo verrà terminato; eventuali fasi successive seguiranno il flusso normale.";
-            confirm.textContent = partial ? "Registra parziali e sospendi" : "Avanza e termina il gruppo";
-        };
-        select.addEventListener("change", update);
+        const cards = [];
         rows.forEach((row, index) => {
-            const card = Array.from(body.querySelectorAll("[data-order-key]")).find(el => el.dataset.orderKey === key(row));
+            const card = body.querySelector(`div[data-order-key="${CSS.escape(key(row))}"]`);
             if (!card) return;
             card.classList.add("wg-close-order");
-            card.querySelector('[data-field="chiusura_parziale"]')?.closest(".form-check")?.setAttribute("hidden", "");
-            card.insertAdjacentHTML("afterbegin", `<div class="wg-order-meta"><span class="badge bg-light text-dark border">Ordine ${index + 1} di ${rows.length}</span></div>`);
-            card.insertAdjacentHTML("beforeend", `<div class="small text-muted mt-2">Se chiudi solo questo ordine: ${esc(singleOutcome(rows, row))}</div>`);
+            if (enhanced) {
+                card.querySelector('[data-field="chiusura_parziale"]')?.closest(".form-check")?.setAttribute("hidden", "");
+            }
+            card.insertAdjacentHTML("afterbegin", `<div class="form-check mb-2">
+                <input type="checkbox" class="form-check-input" id="wg-close-order-${index}" data-close-selected checked>
+                <label class="form-check-label" for="wg-close-order-${index}">
+                    Da chiudere <span class="visually-hidden">${esc(row.ordine || row.cod_art || key(row))}</span>
+                </label>
+            </div>`);
+            const checkbox = card.querySelector("[data-close-selected]");
+            checkbox.value = key(row);
+            cards.push({
+                checkbox,
+                fields: card.querySelector("[data-close-fields]"),
+                partialInput: card.querySelector('[data-field="chiusura_parziale"]'),
+                single: card.querySelector(".js-workgroup-close-single")
+            });
             card.querySelectorAll("input[data-field]").forEach((input, i) => {
                 input.id = `wg-order-${index}-${i}`;
                 const label = input.parentElement.querySelector("label");
                 if (label) label.htmlFor = input.id;
             });
         });
+        const update = () => {
+            const partial = select?.value === "partial";
+            for (const {checkbox, fields, partialInput, single} of cards) {
+                if (partial) checkbox.checked = true;
+                checkbox.disabled = partial;
+                fields.hidden = fields.disabled = !checkbox.checked;
+                if (partialInput && enhanced) partialInput.checked = partial;
+                if (single) single.disabled = partial;
+            }
+            const selected = selectedRows(rows);
+            selectAll.checked = selected.length > 0 && selected.length === rows.length;
+            selectAll.indeterminate = selected.length > 0 && selected.length < rows.length;
+            selectAll.disabled = partial || !rows.length;
+            confirm.disabled = !selected.length;
+            confirm.textContent = partial ? "Registra parziali e sospendi" : `Chiudi selezionati (${selected.length})`;
+            document.getElementById("wg-close-outcome").textContent = partial
+                ? "I residui resteranno nel gruppo sospeso, pronti per la ripresa."
+                : selectionOutcome(rows, selected);
+        };
+        select?.addEventListener("change", update);
+        selectAll.addEventListener("change", () => {
+            for (const {checkbox} of cards) checkbox.checked = selectAll.checked;
+            update();
+        });
+        for (const {checkbox} of cards) checkbox.addEventListener("change", update);
         update();
     }
 
@@ -108,7 +151,7 @@
             delete input.dataset.wasDisabled;
         });
     }
-    window.AvpWorkgroups = {singleOutcome, cycleField, mountClose, stopMinutes, validateStop, beginClose, endClose};
+    window.AvpWorkgroups = {singleOutcome, selectedRows, cycleField, mountClose, stopMinutes, validateStop, beginClose, endClose};
 
     let currentMode = "", orders = [], submitting = false;
     function ensureOpenModal() {

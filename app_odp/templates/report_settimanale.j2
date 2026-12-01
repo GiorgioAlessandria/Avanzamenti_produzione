@@ -41,6 +41,15 @@
             z-index: 1;
             background-color: var(--bs-tertiary-bg, #f8f9fa);
         }
+
+        @media (max-width: 767px), (max-height: 640px) {
+            body:has(> #report-settimanale-page), #report-settimanale-page,
+            #report-settimanale-page .report-orders-card {
+                display: block;
+                height: auto;
+                overflow: visible;
+            }
+        }
     </style>
 {% endblock %}
 
@@ -166,7 +175,7 @@
 
         <div class="card shadow-sm report-orders-card">
             <div class="card-header fw-semibold">
-                Ordini lavorati dall'utente
+                Avanzamenti per ordine e fase
             </div>
 
             <div class="table-responsive report-orders-scroll"
@@ -177,14 +186,14 @@
                     <thead class="table-light">
                     <tr>
                         <th>Ordine</th>
-                        <th>Num. riga</th>
+                        <th class="text-nowrap">Riga ordine</th>
                         <th>Articolo</th>
                         <th>Tipo</th>
-                        <th>Fasi</th>
+                        <th>Fase</th>
                         <th>Stato</th>
-                        <th>Ultimo evento</th>
-                        <th class="text-end">Q.tà prodotta</th>
-                        <th class="text-end">Ore lavorate</th>
+                        <th>Ultima registrazione (ora di Roma)</th>
+                        <th class="text-end">Pezzi consuntivati</th>
+                        <th class="text-end">Ore conteggiate</th>
                     </tr>
                     </thead>
                     <tbody id="report-worked-orders-body">
@@ -319,14 +328,21 @@
                     const tr = document.createElement("tr");
 
                     appendTextCell(tr, row.rif_ordine);
-                    appendTextCell(tr, row.num_progr_riga);
+                    const hasErpLine = row.num_progr_riga && row.num_progr_riga !== "-";
+                    const lineLabel = hasErpLine ? row.num_progr_riga :
+                        (row.id_riga ? `ID riga ${row.id_riga}` : "Non disponibile");
+                    appendTextCell(tr, lineLabel, "text-nowrap fw-semibold");
                     appendArticleCell(tr, row);
                     appendTextCell(tr, row.tipo);
                     appendTextCell(tr, row.fasi_lavorate);
                     appendTextCell(tr, row.stato);
-                    appendTextCell(tr, row.ultimo_evento);
+                    const eventCell = appendTextCell(tr, row.ultimo_evento_label);
+                    const eventTime = document.createElement("div");
+                    eventTime.className = "small text-muted text-nowrap";
+                    eventTime.textContent = row.ultimo_evento;
+                    eventCell.appendChild(eventTime);
                     appendTextCell(tr, formatNumber(row.qta_finale, 2), "text-end");
-                    const hoursCell = appendTextCell(tr, formatNumber(row.ore_impiegate, 2), "text-end");
+                    const hoursCell = appendTextCell(tr, formatNumber(row.ore_conteggiate, 2), "text-end");
                     if (Number(row.ore_mascherate || 0) > 0) {
                         const note = document.createElement("div");
                         note.className = "small text-muted";

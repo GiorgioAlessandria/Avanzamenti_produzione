@@ -42,6 +42,10 @@
             {% include 'partials/_impostazioni_avviso_produzione.j2' %}
         {% endif %}
 
+        {% if etichette_produzione_csrf|default(false) %}
+            {% include 'partials/_impostazioni_etichette_produzione.j2' %}
+        {% endif %}
+
         {% if show_user_abac_section %}
             {% include "partials/_impostazioni_abac.j2" %}
         {% endif %}

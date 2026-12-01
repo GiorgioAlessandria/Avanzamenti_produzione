@@ -7,11 +7,13 @@ from math import isfinite
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select, tuple_
 
 from app_odp.services.operator_identity import actor_matches, display_username
+from app_odp.services.storico_ordini_service import _input_event_label, _num_progr_by_order
 from app_odp.models import (
     db,
+    InputOdp,
     InputOdpLog,
     OdpRuntimeLog,
     InputOdpRuntime,
@@ -95,7 +97,7 @@ def _format_dt(value: Any) -> str:
     parsed = _parse_iso(value)
 
     if parsed:
-        return parsed.strftime("%d/%m/%Y %H:%M")
+        return _utc(parsed).astimezone(ZoneInfo("Europe/Rome")).strftime("%d/%m/%Y %H:%M")
 
     return _norm(value)
 
@@ -104,10 +106,6 @@ def _utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         value = value.replace(tzinfo=ZoneInfo("Europe/Rome"))
     return value.astimezone(timezone.utc)
-
-
-def _num_progr_riga(row) -> str:
-    return _norm(getattr(row, "NumProgrRiga", "")) or _norm(getattr(row, "IdRiga", ""))
 
 
 def _work_row_key(row) -> tuple[str, str, str, str]:
@@ -578,6 +576,21 @@ def _latest_state(row: InputOdpLog) -> str:
 def _chunks(values: list[tuple[str, str]], size: int = 400):
     for index in range(0, len(values), size):
         yield values[index : index + size]
+
+
+def _report_line_numbers(order_keys, runtime_logs, members):
+    numbers = _num_progr_by_order(members, runtime_logs)
+    for model in (InputOdp, OdpRuntimeLog):
+        for chunk in _chunks(sorted(order_keys.difference(numbers))):
+            query = select(model.IdDocumento, model.IdRiga, model.NumProgrRiga).where(
+                tuple_(model.IdDocumento, model.IdRiga).in_(chunk),
+                func.trim(model.NumProgrRiga).not_in(("", "-")),
+            )
+            if model is OdpRuntimeLog:
+                # Per le righe archiviate recupera l'ultimo progressivo registrato.
+                query = query.order_by(model.log_id)
+            numbers.update(_num_progr_by_order(db.session.execute(query)))
+    return numbers
 
 
 def get_report_users() -> list[dict[str, Any]]:
@@ -1271,6 +1284,10 @@ def build_report_settimanale_for_user(
     selected_produced = produced.get(selected_username, {})
     selected_finished = finished.get(selected_username, {})
     selected_phase_keys = set(selected_worked_phases) | set(selected_produced)
+    line_numbers = _report_line_numbers(
+        {_order_key_from_phase_key(key) for key in selected_phase_keys},
+        runtime_logs_in_period, masked_members,
+    )
 
     snapshot_by_order, snapshot_by_phase = _build_snapshots(
         [row for row in input_logs_for_candidate_orders
@@ -1292,12 +1309,13 @@ def build_report_settimanale_for_user(
             "rif_ordine": _row_label(snapshot),
             "id_documento": _norm(snapshot.IdDocumento),
             "id_riga": _norm(snapshot.IdRiga),
-            "num_progr_riga": _num_progr_riga(snapshot),
+            "num_progr_riga": line_numbers.get(order_key) or _num_progr_riga(snapshot),
             "cod_art": _norm(snapshot.CodArt),
             "descrizione": _norm(snapshot.DesArt),
             "tipo": tipo,
             "qta_finale": _round2(selected_produced.get(phase_key, 0.0)),
             "stato": _latest_state(snapshot),
+            "ultimo_evento_label": _input_event_label(snapshot),
             "ultimo_evento": _format_dt(getattr(snapshot, "ClosedAt", "")),
             "fase": _phase_label_from_key(phase_key),
             "ore_impiegate": 0.0,
@@ -1339,7 +1357,8 @@ def build_report_settimanale_for_user(
         else:
             total_semilavorati += selected_finished.get(phase_key, 0.0)
 
-        total_worked += max(0.0, worked - row_data["ore_mascherate"])
+        counted_hours = max(0.0, worked - row_data["ore_mascherate"])
+        total_worked += counted_hours
         worked_order_keys.add(
             (row_data["id_documento"], row_data["id_riga"])
         )
@@ -1348,6 +1367,7 @@ def build_report_settimanale_for_user(
             {
                 "fasi_lavorate": row_data.get("fase") or "-",
                 "ore_impiegate": _round2(worked),
+                "ore_conteggiate": _round2(counted_hours),
                 "ore_mascherate": _round2(row_data["ore_mascherate"]),
             }
         )

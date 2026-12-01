@@ -2195,9 +2195,7 @@
                     alert(data.error || "Errore durante la chiusura dell'ordine.");
                     return;
                 }
-                if (data.label_url && window.showGeneratedLabel) {
-                    window.showGeneratedLabel(data.label_url);
-                }
+                window.showClosureLabels?.(data);
 
 
                 if (data.export_error) alert(data.export_error);
@@ -2313,9 +2311,7 @@
 
             renderWorkgroupCloseRows();
 
-            if (modal.dataset.enhancedWorkgroup === "1") {
-                window.AvpWorkgroups.mountClose(modal, workgroupCloseState.detail);
-            }
+            window.AvpWorkgroups.mountClose(modal, workgroupCloseState.detail);
             bootstrap.Modal.getOrCreateInstance(modal).show();
         }
 
@@ -2589,8 +2585,8 @@
             };
         }
 
-        function validateGroupQuantities() {
-            for (const row of workgroupCloseState.detail) {
+        function validateGroupQuantities(rows) {
+            for (const row of rows) {
                 const key = orderKey(row);
                 if (groupOrderEl(key)?.querySelector('[data-field="tempo_ciclo_minuti"]')?.reportValidity() === false) return false;
                 const isMacchina = row.is_macchina === true
@@ -2717,14 +2713,15 @@
                     ${row.matricola ? ` | Matricola ${escHtml(row.matricola)}` : ""}
                 </div>
 
-                ${closeFields}
-                ${window.AvpWorkgroups.cycleField(row)}
-                ${registrationFields}
-                <div class="d-flex justify-content-end mt-2">
-                    <button type="button" class="btn btn-outline-danger btn-sm js-workgroup-close-single" data-order-key="${escHtml(key)}">Chiudi solo questo ordine</button>
-                </div>
-
-                <div class="mt-2" data-lotti-box></div>
+                <fieldset data-close-fields>
+                    ${closeFields}
+                    ${window.AvpWorkgroups.cycleField(row)}
+                    ${registrationFields}
+                    <div class="d-flex justify-content-end mt-2">
+                        <button type="button" class="btn btn-outline-danger btn-sm js-workgroup-close-single" data-order-key="${escHtml(key)}">Chiudi solo questo ordine</button>
+                    </div>
+                    <div class="mt-2" data-lotti-box></div>
+                </fieldset>
             </div>
         `;
             }).join("");
@@ -2975,7 +2972,9 @@
                     }
                 }
 
-                bootstrap.Modal.getOrCreateInstance(document.getElementById("modalWorkgroupClose")).hide();
+                const closeModal = document.getElementById("modalWorkgroupClose");
+                window.showClosureLabels?.(data, closeModal);
+                bootstrap.Modal.getOrCreateInstance(closeModal).hide();
 
                 if (data.fragments && window.applyHomeFragments) {
                     window.applyHomeFragments(data.fragments);
@@ -3001,18 +3000,28 @@
             showGroupCloseFeedback("");
             if (!window.AvpWorkgroups.validateStop()) return;
 
-            if (!validateGroupQuantities()) {
+            const rows = window.AvpWorkgroups.selectedRows(workgroupCloseState.detail);
+            if (!rows.length) {
+                showGroupCloseFeedback("Seleziona almeno un ordine da chiudere.");
+                return;
+            }
+            const subset = rows.length < workgroupCloseState.detail.length;
+            if (subset && rows.some(row => getGroupRowChecked(orderKey(row), "chiusura_parziale"))) {
+                showGroupCloseFeedback("Per consuntivare quantità parziali, seleziona tutti gli ordini del gruppo.");
+                return;
+            }
+            if (!validateGroupQuantities(rows)) {
                 return;
             }
 
-            for (const row of workgroupCloseState.detail) {
+            for (const row of rows) {
                 if (row.richiede_lotti === true && !collectGroupLotti(row)) {
                     return;
                 }
             }
 
             const groupNote = document.getElementById("modal-workgroup-close-note")?.value?.trim() || "";
-            const orders = workgroupCloseState.detail.map(row => buildGroupClosePayloadForRow(row));
+            const orders = rows.map(row => buildGroupClosePayloadForRow(row));
 
             const partialFlags = orders.map(row => row.chiusura_parziale === true);
             if (partialFlags.some(Boolean) && !partialFlags.every(Boolean)) {
@@ -3022,7 +3031,7 @@
 
             if (!window.AvpWorkgroups.beginClose()) return;
             try {
-                orders.forEach((ordine, indice) => { ordine.riferimento_cq = workgroupCloseState.detail[indice].ordine; });
+                orders.forEach((ordine, indice) => { ordine.riferimento_cq = rows[indice].ordine; });
                 if (!await window.avpCqcFresatura(orders)) return;
                 const resp = await window.avpFetch("/api/ordini/gruppi/chiudi", {
                     method: "POST",
@@ -3032,6 +3041,7 @@
                     },
                     credentials: "same-origin",
                     body: JSON.stringify({group_uid: workgroupCloseState.groupUid, note: groupNote, orders,
+                        solo_selezionati: subset,
                         tempo_non_funzionamento_minuti: window.AvpWorkgroups.stopMinutes()})
                 });
 
@@ -3042,7 +3052,7 @@
                     return;
                 }
 
-                const exportErrors = [];
+                const exportErrors = data.export_error ? [data.export_error] : [];
                 for (const row of (data.exports || [])) {
                     const exportResult = await exportAvpTxt({
                         suffix: row.suffix || "officina",
@@ -3053,13 +3063,15 @@
                     }
                 }
 
-                bootstrap.Modal.getOrCreateInstance(document.getElementById("modalWorkgroupClose")).hide();
+                const closeModal = document.getElementById("modalWorkgroupClose");
+                window.showClosureLabels?.(data, closeModal);
+                bootstrap.Modal.getOrCreateInstance(closeModal).hide();
 
                 if (data.fragments && window.applyHomeFragments) {
                     window.applyHomeFragments(data.fragments);
                 }
 
-                if (document.getElementById("modalWorkgroupClose").dataset.enhancedWorkgroup === "1") {
+                if (subset || document.getElementById("modalWorkgroupClose").dataset.enhancedWorkgroup === "1") {
                     alert([data.message, ...exportErrors].filter(Boolean).join("\n"));
                 } else if (exportErrors.length) {
                     alert(exportErrors.join("\n"));

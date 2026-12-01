@@ -28,6 +28,7 @@ from app_odp.services.ordini_log_service import (
     _append_operazione_log,
 )
 from app_odp.routes_blueprint import main_bp
+from app_odp.routes_modules.etichette import etichette_moca_per_avanzamento
 from app_odp.services.ordini_lotti_service import _componenti_lotto_per_ordine
 from app_odp.services.ordini_distinta_mancante_service import (
     component_key,
@@ -62,7 +63,11 @@ from app_odp.services.order_helpers import (
     _resolve_registration_datetime,
 )
 from app_odp.services.ordini_gruppi_service import (
+    GROUP_STATUS_ATTIVO,
+    GROUP_STATUS_SOSPESO,
     ROLE_MASKED,
+    _get_group_or_error,
+    _order_for_member,
     available_orders_payload,
     group_outcome_message,
     create_mascherato_group,
@@ -80,7 +85,7 @@ from app_odp.services.ordini_gruppi_service import (
     mark_group_member_closed,
     mark_group_member_partial_closed,
     member_payload_key,
-    prepare_group_for_full_closure,
+    prepare_group_for_closure,
     prepare_misto_selection,
     prepare_group_member_for_single_closure,
     reactivate_group,
@@ -192,14 +197,28 @@ def _tempo_chiusura_mascherato_ore(raw_minuti, quantita: Decimal) -> str:
     return _seconds_to_tempo_text(totale_minuti * 60, precision=4)
 
 
-def _check_group_member_minimum_time(id_documento, id_riga, data, policy):
+def _check_group_member_minimum_time(group_uid, id_documento, id_riga, data, policy):
     _, override_hours = _parse_tempo_avanzamento_override(
         data.get("tempo_avanzamento_minuti"),
         allowed=policy.can("export_avp_senza_riga_tempo"),
     )
+    if override_hours is not None:
+        return None
+
+    masked_member = OdpWorkGroupMember.query.filter_by(
+        GroupUid=_norm_text(group_uid),
+        IdDocumento=id_documento,
+        IdRiga=id_riga,
+        Role=ROLE_MASKED,
+    ).filter(
+        OdpWorkGroupMember.Status.in_((GROUP_STATUS_ATTIVO, GROUP_STATUS_SOSPESO)),
+    ).first()
+    if masked_member is not None:
+        return None
+
     runtime = InputOdpRuntime.query.filter_by(IdDocumento=id_documento, IdRiga=id_riga).first()
     return _ensure_min_active_time_before_chiusura(
-        runtime, _now_rome_dt(), can_bypass=override_hours is not None,
+        runtime, _now_rome_dt(), can_bypass=False,
     )
 
 
@@ -224,7 +243,9 @@ def _dissolve_group_for_single_close(id_documento: str, id_riga: str, data, poli
         return "", None
 
     try:
-        min_time_error = _check_group_member_minimum_time(id_documento, id_riga, data, policy)
+        min_time_error = _check_group_member_minimum_time(
+            active_group.GroupUid, id_documento, id_riga, data, policy,
+        )
     except ValueError as exc:
         return "", (jsonify({"ok": False, "error": str(exc)}), 400)
     if min_time_error:
@@ -667,7 +688,9 @@ def _chiudi_membro_gruppo(group_uid, data, policy, *, allow_partial=False):
             raise ValueError("Ordine del gruppo non valido.")
 
         ordine_member = _get_visible_odp_by_key(policy, id_documento, id_riga)
-        min_time_error = _check_group_member_minimum_time(id_documento, id_riga, order_payload, policy)
+        min_time_error = _check_group_member_minimum_time(
+            group_uid, id_documento, id_riga, order_payload, policy,
+        )
         if min_time_error:
             return min_time_error
         group, member, avp = prepare_group_member_for_single_closure(
@@ -815,14 +838,14 @@ def _chiudi_membro_gruppo(group_uid, data, policy, *, allow_partial=False):
 @operator_perm_required("home")
 def api_chiudi_gruppo_ordini(group_uid=None):
     """
-    Chiude tutti i membri del gruppo usando la stessa logica della chiusura
-    ordine singolo. Ogni membro genera il proprio outbox/AVP; il gruppo resta
-    una struttura interna dell'applicazione.
+    Chiude il gruppo o, con solo_selezionati, i membri indicati in orders.
+    Ogni ordine chiuso genera il proprio outbox/AVP.
 
     Payload atteso:
     {
       "tempo_non_funzionamento_minuti": 0,
       "note": "nota comune opzionale",
+      "solo_selezionati": false,
       "data_registrazione": "YYYY-MM-DD" opzionale,
       "orders": [
         {
@@ -839,11 +862,15 @@ def api_chiudi_gruppo_ordini(group_uid=None):
     }
     """
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "Dati richiesta non validi."}), 400
     group_uid = group_uid or _group_uid_from_payload(data)
     if not group_uid:
         return jsonify({"ok": False, "error": "Gruppo ordini non valido."}), 400
     policy = active_policy()
     orders_payload = data.get("orders") or data.get("ordini") or []
+    selection_requested = data.get("solo_selezionati") is True
+    time_exports = []
 
     tempo_non_funzionamento_raw = data.get("tempo_non_funzionamento_minuti")
     if tempo_non_funzionamento_raw is None:
@@ -856,28 +883,32 @@ def api_chiudi_gruppo_ordini(group_uid=None):
             tempo_non_funzionamento_raw
         )
 
-        group, avp = prepare_group_for_full_closure(
-            group_uid,
-            minuti_non_funzionamento=minuti_non_funzionamento,
-            time_exports=[],
-        )
+        group = _get_group_or_error(group_uid)
         members = group_members_for_close_payload(group)
 
         if not members:
             raise ValueError("Il gruppo non contiene ordini chiudibili.")
 
+        if not isinstance(orders_payload, list) or not orders_payload:
+            raise ValueError("Seleziona almeno un ordine da chiudere.")
+        open_by_key = {member_payload_key(member): member for member in members}
         payload_by_key = {}
         for row in orders_payload:
+            if not isinstance(row, dict):
+                raise ValueError("Dati di chiusura ordine non validi.")
             key = f"{_norm_text(row.get('id_documento'))}|{_norm_text(row.get('id_riga'))}"
-            if key.strip("|"):
-                payload_by_key[key] = row
+            if key not in open_by_key:
+                raise ValueError("Un ordine selezionato non è più aperto nel gruppo. Aggiorna la pagina.")
+            if key in payload_by_key:
+                raise ValueError("Un ordine è stato selezionato due volte.")
+            payload_by_key[key] = row
 
         missing = [
             member
             for member in members
             if member_payload_key(member) not in payload_by_key
         ]
-        if missing:
+        if missing and not selection_requested:
             missing_labels = ", ".join(
                 ".".join(x for x in [m.RifRegistraz, m.NumProgrRiga] if x)
                 or f"{m.IdDocumento}/{m.IdRiga}"
@@ -887,6 +918,8 @@ def api_chiudi_gruppo_ordini(group_uid=None):
                 "Payload chiusura incompleto. Mancano i dati per: " + missing_labels
             )
 
+        subset = bool(missing)
+        members = [member for member in members if member_payload_key(member) in payload_by_key]
         member_orders = {
             member_payload_key(member): _get_visible_odp_by_key(
                 policy, member.IdDocumento, member.IdRiga
@@ -901,12 +934,30 @@ def api_chiudi_gruppo_ordini(group_uid=None):
             _parse_bool_flag(payload_by_key[member_payload_key(member)].get("chiusura_parziale"))
             for member in members
         ]
+        if subset and any(partial_flags):
+            raise ValueError("Per consuntivare quantità parziali, seleziona tutti gli ordini del gruppo.")
         if any(partial_flags) and not all(partial_flags):
             raise ValueError(
                 "La chiusura parziale del gruppo deve riguardare tutti gli ordini."
             )
         if any(partial_flags) and any(is_machine_by_key.values()):
             raise ValueError("La chiusura parziale non è prevista per ordini macchina.")
+
+        if subset:
+            for member in members:
+                min_time_error = _check_group_member_minimum_time(
+                    group.GroupUid, member.IdDocumento, member.IdRiga,
+                    payload_by_key[member_payload_key(member)], policy,
+                )
+                if min_time_error:
+                    return min_time_error
+
+        avp = prepare_group_for_closure(
+            group,
+            selected_keys={(member.IdDocumento, member.IdRiga) for member in members} if subset else None,
+            minuti_non_funzionamento=minuti_non_funzionamento,
+            time_exports=time_exports,
+        )
 
         merged_fragments = {}
         closure_results = []
@@ -995,6 +1046,8 @@ def api_chiudi_gruppo_ordini(group_uid=None):
             )
 
             if is_partial_member_closure:
+                if subset:
+                    raise ValueError("Gli ordini selezionati devono completare la fase corrente.")
                 mark_group_member_partial_closed(
                     member,
                     q_ok=member_q_ok,
@@ -1011,7 +1064,24 @@ def api_chiudi_gruppo_ordini(group_uid=None):
 
             closure_results.append(result_payload)
 
-        finalize_group_after_member_closures(group)
+        if subset:
+            lct_member = next((
+                member for member in members
+                if member.Fase in ("1", "2") and uses_lct_home(
+                    policy, _home_reparto_config_for_ordine(member_orders[member_payload_key(member)]),
+                )
+            ), None)
+            finalize_group_after_single_member_closure(group, lct_member or members[0], lct=lct_member is not None)
+            residual_tabs = {}
+            for member in missing:
+                ordine = _order_for_member(member)
+                if ordine is not None:
+                    residual_tabs[_tab_from_ordine(ordine)] = ordine
+            for ordine in residual_tabs.values():
+                _, fragments = _fragments_for_ordine_tab(policy, ordine)
+                merged_fragments.update(fragments)
+        else:
+            finalize_group_after_member_closures(group)
 
         group_outbox_exports = []
         for result_row in closure_results:
@@ -1052,6 +1122,7 @@ def api_chiudi_gruppo_ordini(group_uid=None):
 
     return jsonify(
         {
+            **_esito_export_tempi_gruppo(time_exports),
             "ok": True,
             "changed": True,
             "message": "Avanzamenti registrati. " + group_outcome_message(group),
@@ -2786,6 +2857,7 @@ def _chiudi_ordine_da_payload(
     if lotto_log is not None:
         db.session.flush()
 
+    etichette_moca = etichette_moca_per_avanzamento(lotto_log)
     tab = _tab_from_ordine(ordine)
     stato_ordine_response = _norm_text(ordine.StatoOrdine)
     qty_da_lavorare_response = _norm_text(ordine.QtyDaLavorare)
@@ -2818,7 +2890,7 @@ def _chiudi_ordine_da_payload(
             log_id=lotto_log.log_id,
             tab_session=active_token(),
         )
-        if lotto_log is not None
+        if lotto_log is not None and not etichette_moca
         else None
     )
     if transition["tipo"] == "finale":
@@ -2860,6 +2932,7 @@ def _chiudi_ordine_da_payload(
                 "fragments": fragments,
                 "num_progr_riga": ordine.NumProgrRiga,
                 "label_url": label_url,
+                "etichette_moca": etichette_moca,
             }
         ),
         200,
@@ -2889,7 +2962,9 @@ def api_chiudi_ordine():
     time_exports = []
     try:
         # La preparazione del gruppo azzera il riferimento dell'ultima attivazione.
-        min_time_error = _check_group_member_minimum_time(id_documento, id_riga, data, policy)
+        min_time_error = _check_group_member_minimum_time(
+            group.GroupUid, id_documento, id_riga, data, policy,
+        )
         if min_time_error:
             return min_time_error
         stop = data.get("tempo_non_funzionamento_minuti")
@@ -3374,7 +3449,7 @@ def _chiudi_ordine_montaggio_macchina_da_payload(
         closed_at=now_iso,
     )
 
-    _add_lotto_generato_log(
+    lotto_log = _add_lotto_generato_log(
         operation_group_id=operation_group_id,
         ordine=ordine,
         lotto_prodotto=lotto_prodotto,
@@ -3382,6 +3457,9 @@ def _chiudi_ordine_montaggio_macchina_da_payload(
         closed_at=now_iso,
     )
 
+    if lotto_log is not None:
+        db.session.flush()
+    etichette_moca = etichette_moca_per_avanzamento(lotto_log)
     tab = _tab_from_ordine(ordine)
     stato_ordine_response = ordine.StatoOrdine
     qty_da_lavorare_response = _norm_text(ordine.QtyDaLavorare)
@@ -3442,6 +3520,7 @@ def _chiudi_ordine_montaggio_macchina_da_payload(
                 "last_event_id": _last_log_token(),
                 "fragments": fragments,
                 "num_progr_riga": ordine.NumProgrRiga,
+                "etichette_moca": etichette_moca,
             }
         ),
         200,

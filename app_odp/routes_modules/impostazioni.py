@@ -1,6 +1,8 @@
 # app_odp/routes_modules/impostazioni.py
 from flask import current_app, jsonify, request, render_template
+from app_odp.gen_etichette import gen_etichetta_componente_moca
 from app_odp.models import (
+    AssociazioneEtichettaProduzione,
     HomeRepartoConfig,
     HomeVisibilityRule,
     db,
@@ -82,6 +84,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from flask_login import current_user, logout_user
 from app_odp.auth import login_start_page_options
 from app_odp.operator_session import active_token, get_operator_token
+
+
+MODELLI_ETICHETTE_PRODUZIONE = {
+    AssociazioneEtichettaProduzione.MODELLO_MOCA_COMPONENTE: "MOCA componente · 80 × 30 mm",
+}
 
 
 @main_bp.route("/impostazioni")
@@ -397,9 +404,15 @@ def impostazioni():
     start_page_csrf = None
     production_notice_users = []
     production_notice_csrf = None
+    etichette_produzione_csrf = None
+    associazioni_etichette = []
 
     if policy.has_direct_admin_role:
         production_notice_csrf = session.setdefault("production_notice_csrf", secrets.token_urlsafe(32))
+        etichette_produzione_csrf = session.setdefault("etichette_produzione_csrf", secrets.token_urlsafe(32))
+        associazioni_etichette = AssociazioneEtichettaProduzione.query.order_by(
+            AssociazioneEtichettaProduzione.codice_produzione,
+        ).all()
         start_page_csrf = session.setdefault(
             "login_start_page_csrf",
             secrets.token_urlsafe(32),
@@ -459,10 +472,84 @@ def impostazioni():
         start_page_csrf=start_page_csrf,
         production_notice_users=production_notice_users,
         production_notice_csrf=production_notice_csrf,
+        etichette_produzione_csrf=etichette_produzione_csrf,
+        associazioni_etichette=associazioni_etichette,
+        modelli_etichette_produzione=MODELLI_ETICHETTE_PRODUZIONE,
         show_change_access_code=(
             "main.impostazioni_cambia_codice_accesso" in current_app.view_functions
         ),
     )
+
+
+@main_bp.post("/impostazioni/etichette-produzione")
+@require_active_perm("impostazioni_utente")
+def impostazioni_etichette_produzione():
+    token = get_operator_token()
+    if not active_policy().has_direct_admin_role or (token and token != active_token()):
+        abort(403)
+    csrf = session.get("etichette_produzione_csrf", "")
+    if not csrf or not secrets.compare_digest(csrf.encode(), request.form.get("csrf_token", "").encode()):
+        abort(400)
+
+    target = url_for("main.impostazioni", tab_session=active_token(), _anchor="etichette-produzione")
+    action = request.form.get("azione")
+    association = None
+    if request.form.get("id"):
+        association_id = request.form.get("id", type=int)
+        if association_id is None or not 0 < association_id < 2**63:
+            abort(400)
+        association = db.get_or_404(AssociazioneEtichettaProduzione, association_id)
+
+    if action == "rimuovi" and association is not None:
+        db.session.delete(association)
+    elif action == "salva":
+        limits = {
+            "codice_produzione": 120,
+            "ragione_sociale": 200, "indirizzo_produzione": 240,
+        }
+        values = {field: request.form.get(field, "").strip() for field in limits}
+        model = request.form.get("modello")
+        modalita = request.form.get("modalita_stampa")
+        if model not in MODELLI_ETICHETTE_PRODUZIONE or any(
+            not value or len(value) > limits[field] or not value.isprintable()
+            for field, value in values.items()
+        ):
+            flash("Compila il modello, il codice di produzione, la ragione sociale e l’indirizzo di produzione.", "etichette-error")
+            return redirect(target, code=303)
+        if modalita not in {"totale", "unitaria"}:
+            flash("Seleziona la modalità di stampa.", "etichette-error")
+            return redirect(target, code=303)
+        try:
+            gen_etichetta_componente_moca(
+                values["codice_produzione"], "LOTTO",
+                current_app.config["DPI"], current_app.config["FONT_PATH"],
+                ragione_sociale=values["ragione_sociale"], indirizzo_produzione=values["indirizzo_produzione"],
+            )
+        except ValueError as exc:
+            flash(str(exc), "etichette-error")
+            return redirect(target, code=303)
+        if association is None:
+            association = AssociazioneEtichettaProduzione()
+            db.session.add(association)
+        association.modello = model
+        association.una_per_componente = modalita == "unitaria"
+        for field, value in values.items():
+            setattr(association, field, value)
+    else:
+        abort(400)
+
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        flash("Il codice di produzione è già associato a un’etichetta.", "etichette-error")
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception("Salvataggio associazione etichetta non riuscito")
+        flash("Salvataggio non riuscito. Riprova.", "etichette-error")
+    else:
+        flash("Associazione rimossa." if action == "rimuovi" else "Associazione salvata.", "etichette-success")
+    return redirect(target, code=303)
 
 
 @main_bp.post("/impostazioni/avviso-produzione")

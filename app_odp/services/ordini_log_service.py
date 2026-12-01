@@ -371,6 +371,7 @@ def _append_operazione_log(
         IdRiga=ordine.IdRiga,
         RifRegistraz=ordine.RifRegistraz,
         Azione=action,
+        NumProgrRiga=_norm_text(getattr(ordine, "NumProgrRiga", "")),
         Motivo=_norm_text(motivo),
         **order_log_actor("UtenteOperazione", username),
         EventAt=event_at,

@@ -163,7 +163,7 @@ def test_report_counts_quantity_even_when_closure_has_no_worked_hours(monkeypatc
 def test_full_report_against_isolated_sqlite_databases():
     from flask import Flask
     from sqlalchemy.schema import CreateTable
-    from app_odp.models import db, User, ProductionCapacityCalendar, InputOdpLog, OdpRuntimeLog
+    from app_odp.models import db, User, ProductionCapacityCalendar, InputOdp, InputOdpLog, OdpRuntimeLog
 
     app = Flask(__name__)
     app.config.update(SQLALCHEMY_DATABASE_URI='sqlite://', SQLALCHEMY_BINDS={'log': 'sqlite://'},
@@ -182,8 +182,9 @@ def test_full_report_against_isolated_sqlite_databases():
             db.session.add(ProductionCapacityCalendar(scope_type='operatore', scope_code=str(user.id),
                                                        weekday=weekday, hours_capacity=8, active=True))
 
-        def add(document, at, state, operation, phase, produced=None, seconds=0, masked=False):
-            values = dict(OperationGroupId=operation, IdDocumento=document, IdRiga='1',
+        def add(document, at, state, operation, phase, produced=None, seconds=0, masked=False,
+                line='1', line_number=None):
+            values = dict(OperationGroupId=operation, IdDocumento=document, IdRiga=line,
                           RifRegistraz=document, NumFase='[1,2]', FaseAttiva=phase,
                           ClosedBy=user.username, ClosedAt=f'2026-11-24T{at}:00:00+01:00',
                           StatoOrdinePre='Attivo', StatoOrdinePost=state, GestioneMatricola='no',
@@ -193,7 +194,8 @@ def test_full_report_against_isolated_sqlite_databases():
                 values.update(FaseConsuntivata=phase, QuantitaConforme=str(produced), QuantitaNonConforme='0',
                               TempoFunzionamentoFinale='0.5' if masked else str(seconds / 3600))
             db.session.add(InputOdpLog(**values))
-            db.session.add(OdpRuntimeLog(OperationGroupId=operation, IdDocumento=document, IdRiga='1',
+            db.session.add(OdpRuntimeLog(OperationGroupId=operation, IdDocumento=document, IdRiga=line,
+                                        NumProgrRiga=line_number,
                                         EventAt=values['ClosedAt'], Azione='chiusura' if produced is not None else 'avvio',
                                         PayloadJson=json.dumps(payload), ElapsedSeconds=str(seconds)))
         add('NORMAL', '08', 'Attivo', 'n-a', '1')
@@ -201,7 +203,10 @@ def test_full_report_against_isolated_sqlite_databases():
         add('NORMAL', '10', 'Attivo', 'n-b', '2')
         add('NORMAL', '11', 'In Sospeso', 'n-p', '2', 2, 3600)
         add('NORMAL', '11', 'Attivo', 'n-c', '2')
-        add('NORMAL', '12', 'Chiusa', 'n-f', '2', 2, 3600)
+        add('NORMAL', '12', 'Chiusa', 'n-f', '2', 2, 3600, line_number='10')
+        add('NORMAL', '12', 'Attivo', 'n-r2-a', '2', line='87')
+        add('NORMAL', '13', 'Chiusa', 'n-r2-f', '2', 5, 3600, line='87')
+        db.session.add(InputOdp(IdDocumento='NORMAL', IdRiga='87', NumProgrRiga='20'))
         add('MASK', '08', 'Attivo', 'm-a', '2', masked=True)
         add('MASK', '12', 'Chiusa', 'm-f', '2', 3, masked=True)
         db.session.commit()
@@ -210,11 +215,21 @@ def test_full_report_against_isolated_sqlite_databases():
             end_dt=dt('2026-11-25T00:00:00+01:00'), can_select_user=False, users=[],
         )
         assert report['ok']
-        assert report['kpi']['ore_impiegate'] == 4
-        assert report['kpi']['coefficiente_impiego'] == 10
+        assert report['kpi']['ore_impiegate'] == 5
+        assert report['kpi']['coefficiente_impiego'] == 12.5
         assert report['kpi']['ore_capacita_produttiva'] == 40
-        assert report['kpi']['componenti_semilavorati'] == 7
-        assert report['kpi']['ordini_lavorati'] == 2
-        assert len(report['ordini_lavorati']) == 3
-        assert next(row for row in report['ordini_lavorati'] if row['id_documento'] == 'MASK')['ore_mascherate'] == 0.5
+        assert report['kpi']['componenti_semilavorati'] == 12
+        assert report['kpi']['documenti_lavorati'] == 2
+        assert report['kpi']['ordini_lavorati'] == 3
+        rows = report['ordini_lavorati']
+        assert len(rows) == 4
+        assert sum(row['qta_fine_ciclo'] for row in rows) == 12
+        assert sum(row['ore_a_totale'] for row in rows) == 5
+        normal = [row for row in rows if row['id_documento'] == 'NORMAL']
+        assert [(row['id_riga'], row['num_progr_riga'], row['qta_finale'], row['qta_fine_ciclo'])
+                for row in normal] == [('1', '10', 4, 0), ('1', '10', 4, 4), ('87', '20', 5, 5)]
+        masked = next(row for row in rows if row['id_documento'] == 'MASK')
+        assert masked['ore_mascherate'] == 0.5
+        assert masked['ore_a_totale'] == 0
+        assert masked['id_riga'] == '1'
         db.session.remove()

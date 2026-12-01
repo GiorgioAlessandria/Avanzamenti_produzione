@@ -524,6 +524,7 @@
                     Un ordine può avere più fasi; una matricola può comparire in più fasi ma conta una sola volta.
                     “Non disponibile” significa che manca una base di calcolo, non che il risultato sia zero.
                 </p>
+                <h2 class="h5 mt-4 mb-2">Ordini e puntualità</h2>
                 <div class="row g-3 mb-3">
                     <div class="col-12 col-md-6 col-xl-4">
                         <div class="card shadow-sm h-100">
@@ -563,6 +564,10 @@
                             </div>
                         </div>
                     </div>
+                </div>
+
+                <h2 class="h5 mt-4 mb-2">Tempi di produzione</h2>
+                <div class="row g-3 mb-3">
                     <div class="col-12 col-md-6 col-xl-4">
                         <div class="card shadow-sm h-100">
                             <div class="card-body">
@@ -592,6 +597,25 @@
                     <div class="col-12 col-md-6 col-xl-4">
                         <div class="card shadow-sm h-100">
                             <div class="card-body">
+                                <div class="fw-semibold mb-2">Tempo medio di attraversamento</div>
+                                <p class="small text-muted mb-2">Ore solari dalla prima presa in carico disponibile alla chiusura finale dell’ordine. Include attese e sospensioni; non coincide con le ore lavorate.</p>
+                                <div class="kpi-card-value"
+                                     data-kpi-card="lead_time_medio_ore">—
+                                </div>
+                                <div class="small text-muted kpi-card-subtitle"
+                                     data-kpi-card-sub="lead_time">
+                                    Base di calcolo non caricata
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <h2 class="h5 mt-4 mb-2">Matricole, scarti e copertura dei dati</h2>
+                <div class="row g-3 mb-3">
+                    <div class="col-12 col-md-6 col-xl-4">
+                        <div class="card shadow-sm h-100">
+                            <div class="card-body">
                                 <div class="fw-semibold mb-2">Macchine lavorate · matricole uniche</div>
                                 <p class="small text-muted mb-2">Ogni matricola conta una volta nel periodo, dopo almeno una fase non parziale completata. Non indica necessariamente macchine finite.</p>
                                 <div class="kpi-card-value"
@@ -601,9 +625,6 @@
                             </div>
                         </div>
                     </div>
-                </div>
-
-                <div class="row g-3 mb-3">
                     <div class="col-12 col-md-6 col-xl-4">
                         <div class="card shadow-sm h-100">
                             <div class="card-body">
@@ -614,21 +635,6 @@
                                 </div>
                                 <div class="small text-muted kpi-card-subtitle"
                                      data-kpi-card-sub="tasso_non_conformita">
-                                    Base di calcolo non caricata
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-12 col-md-6 col-xl-4">
-                        <div class="card shadow-sm h-100">
-                            <div class="card-body">
-                                <div class="fw-semibold mb-2">Tempo medio di attraversamento</div>
-                                <p class="small text-muted mb-2">Ore solari dalla prima presa in carico disponibile alla chiusura finale dell’ordine. Include attese e sospensioni; non coincide con le ore lavorate.</p>
-                                <div class="kpi-card-value"
-                                     data-kpi-card="lead_time_medio_ore">—
-                                </div>
-                                <div class="small text-muted kpi-card-subtitle"
-                                     data-kpi-card-sub="lead_time">
                                     Base di calcolo non caricata
                                 </div>
                             </div>

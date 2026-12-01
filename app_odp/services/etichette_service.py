@@ -101,7 +101,7 @@ def _create_label_printer_dc(printer_name: str, width_mm: float, height_mm: floa
     return printer_dc
 
 
-def _print_label_png_to_windows_printer(file_path: Path) -> None:
+def _print_label_png_to_windows_printer(file_path: Path, *, copie: int = 1) -> None:
     settings = _get_label_print_settings()
 
     printer_name = settings["printer_name"]
@@ -192,14 +192,12 @@ def _print_label_png_to_windows_printer(file_path: Path) -> None:
         printer_dc.StartDoc(str(file_path.name))
         started_doc = True
 
-        printer_dc.StartPage()
-        started_page = True
-
-        # Stampa una singola immagine in una singola area 80x30.
-        dib.draw(printer_dc.GetHandleOutput(), (x1, y1, x2, y2))
-
-        printer_dc.EndPage()
-        started_page = False
+        for _ in range(copie):
+            printer_dc.StartPage()
+            started_page = True
+            dib.draw(printer_dc.GetHandleOutput(), (x1, y1, x2, y2))
+            printer_dc.EndPage()
+            started_page = False
 
         printer_dc.EndDoc()
         started_doc = False

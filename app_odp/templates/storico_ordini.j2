@@ -753,7 +753,7 @@
                     </div>
                     ${ev.causale ? `<div class="border-start border-warning border-3 ps-2 mb-2"><strong>Causale:</strong> ${esc(ev.causale)}</div>` : ""}
                     ${ev.stato_pre || ev.stato_post ? `<div class="small">Stato: ${esc(ev.stato_pre || "Non disponibile")} → ${esc(ev.stato_post || "Non disponibile")}</div>` : ""}
-                    ${hasQuantity ? `<div class="small">Conformi: <strong>${esc(ev.q_ok || "0")}</strong> · Non conformi: <strong>${esc(ev.q_ko || "0")}</strong>${ev.quantita_residua !== "" ? ` · Quantità residua: ${esc(ev.quantita_residua)}` : ""}</div>` : ""}
+                    ${hasQuantity ? `<div class="small">Conformi: <strong>${esc(ev.q_ok || "—")}</strong> · Non conformi: <strong>${esc(ev.q_ko || "—")}</strong>${ev.quantita_residua !== "" ? ` · Quantità residua: ${esc(ev.quantita_residua)}` : ""}</div>` : ""}
                     ${ev.tempo_lavorazione_ore ? `<div class="small">Tempo registrato nella fase: ${esc(ev.tempo_lavorazione_ore)} ore</div>` : ""}
                     ${ev.tempo_non_funzionamento_minuti ? `<div class="small">Non funzionamento: ${esc(ev.tempo_non_funzionamento_minuti)} min</div>` : ""}
                     ${ev.note ? `<div class="small mt-1" style="white-space: pre-wrap"><strong>Note:</strong> ${esc(ev.note)}</div>` : ""}
@@ -801,19 +801,21 @@
                         ? `<h3 class="h6 border-bottom pb-2 mt-3">Fase: ${esc(step.fase ? window.phaseLabel(step.fase) : "Non disponibile")}</h3>`
                         : "";
                     previousPhase = step.fase;
-                    return `${phaseHeading}<div class="storico-timeline-item">
-                        <div class="d-flex flex-wrap justify-content-between gap-2 mb-2">
-                            <div class="fw-semibold">${esc(step.azione_label)}</div>
-                            <div class="text-muted small">${esc(step.event_at_display)}</div>
-                        </div>
-                        ${step.eventi.length > 1 ? `
-                            <div class="small mb-2">Registrato da: <strong>${esc(step.utente || "Non disponibile")}</strong> · Operatore della presa in carico: <strong>${[...new Set(step.eventi.map(ev => ev.operatore_in_carico || "Non disponibile"))].map(esc).join(", ")}</strong></div>
-                            <details class="border rounded p-2">
-                                <summary>${step.eventi.length} ordini coinvolti — mostra esiti e prese in carico</summary>
-                                ${step.eventi.map(eventDetails).join("")}
-                            </details>
-                        ` : eventDetails(step.eventi[0])}
-                    </div>`;
+                    const events = step.eventi;
+                    const first = events[0];
+                    return `${phaseHeading}<details class="storico-timeline-item">
+                        <summary>
+                            <span class="fw-semibold">${esc(step.azione_label)}</span>
+                            <span class="small text-muted ms-2">${esc(step.event_at_display)}</span>
+                            ${step.utente ? `<span class="small ms-2">Registrato da ${esc(step.utente)}</span>` : ""}
+                            ${events.length > 1 ? `<span class="small ms-2">${events.length} ordini coinvolti</span>` : ""}
+                            ${events.length === 1 && first.q_ok !== "" ? `<span class="small ms-2">Conformi ${esc(first.q_ok)}</span>` : ""}
+                            ${events.length === 1 && first.q_ko !== "" ? `<span class="small ms-2">Scarti ${esc(first.q_ko)}</span>` : ""}
+                            ${events.length === 1 && first.causale ? `<span class="small ms-2">${esc(first.causale)}</span>` : ""}
+                            ${events.some(ev => ev.orario_incoerente) ? '<span class="badge text-bg-warning ms-2">Orari da verificare</span>' : ""}
+                        </summary>
+                        ${events.map(eventDetails).join("")}
+                    </details>`;
                 }).join("") || '<p class="text-muted">Nessun passaggio operativo registrato.</p>';
 
                 const inputHtml = table(
@@ -887,6 +889,14 @@
                     <p class="small text-muted">Orari di Roma. La presa in carico ricostruita deriva dagli eventi precedenti della stessa fase.</p>
                     <h3 class="h6">${header.kind === "group" ? "Passaggi di tutti gli ordini del gruppo" : "Passaggi della riga d’ordine"}</h3>
                     <div class="storico-timeline mb-3">${timelineHtml}</div>
+                    ${data.registrazioni_tempi?.length ? `
+                        <details class="border rounded p-3 mb-2">
+                            <summary class="fw-semibold">Registrazioni dei tempi (${data.registrazioni_tempi.length})</summary>
+                            ${data.registrazioni_tempi.map(ev => `
+                                <div class="mt-3"><strong>${esc(ev.azione_label)}</strong> · ${esc(ev.event_at_display)}</div>
+                                ${eventDetails(ev)}
+                            `).join("")}
+                        </details>` : ""}
                     <details class="border rounded p-3">
                         <summary class="fw-semibold">Documenti originali, lotti e composizione del gruppo</summary>
                         <div class="mt-3">${membersHtml}</div>

@@ -333,6 +333,16 @@ def _ensure_order_log_schema() -> None:
                 connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN ActorPublicId TEXT")
 
 
+def _ensure_etichette_produzione_schema() -> None:
+    with db.engine.begin() as connection:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        table = "associazione_etichetta_produzione"
+        if "una_per_componente" not in {column["name"] for column in inspect(connection).get_columns(table)}:
+            connection.exec_driver_sql(
+                f"ALTER TABLE {table} ADD COLUMN una_per_componente BOOLEAN NOT NULL DEFAULT 0"
+            )
+
+
 def _ensure_acquisti_schema() -> None:
     engine = db.engines.get("acq")
     if engine is None:
@@ -924,6 +934,7 @@ def create_app(*, sandbox_db_paths=None):
 
         if sandbox_db_paths is None:
             db.create_all()
+            _ensure_etichette_produzione_schema()
             _ensure_serbatoi_schema()
             _ensure_priorita_schema()
             db.create_all(bind_key="log")

@@ -332,13 +332,13 @@ def _row_matches_python_filters(entry, params) -> bool:
 
 
 def _input_event_action(row: InputOdpLog) -> str:
-    partial = _norm_text(row.ChiusuraParziale).lower() in {"true", "1", "si", "yes"}
+    partial = _norm_text(getattr(row, "ChiusuraParziale", None)).lower() in {"true", "1", "si", "yes"}
     if partial:
         return "chiusura_parziale"
-    if _norm_text(row.QuantitaConforme) or _norm_text(row.QuantitaNonConforme):
+    if _norm_text(getattr(row, "QuantitaConforme", None)) or _norm_text(getattr(row, "QuantitaNonConforme", None)):
         return "chiusura_finale"
 
-    note = _visible_note(row.NoteChiusura).lower()
+    note = _visible_note(getattr(row, "NoteChiusura", None)).lower()
     if "distinta" in note and ("assente" in note or "mancante" in note):
         return "blocco_distinta_materiale_assente"
     if note.startswith("inserimento nuova riga da sync_input"):
@@ -857,7 +857,7 @@ def _num_progr_by_order(*row_groups) -> dict[tuple[str, str], str]:
     for rows in row_groups:
         for row in rows:
             value = _norm_text(getattr(row, "NumProgrRiga", ""))
-            if value:
+            if value and value != "-":
                 out[_order_key(row)] = value
     return out
 
@@ -1152,6 +1152,8 @@ def build_storico_operatori_timeline(params) -> dict:
 def _timeline_steps(timeline, group_uid=""):
     steps, grouped = [], {}
     for event in timeline:
+        if event["tecnico"]:
+            continue
         uid = event.get("group_uid", _norm_text(event["payload"].get("group_uid")) or group_uid)
         if event.get("modalita") == "single_member":
             uid = ""

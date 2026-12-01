@@ -1326,6 +1326,21 @@ class InputOdp(db.Model):
         rt.RifOrdinePrinc = self._text(value)
 
 
+class AssociazioneEtichettaProduzione(db.Model):
+    __tablename__ = "associazione_etichetta_produzione"
+
+    MODELLO_MOCA_COMPONENTE = "moca_componente"
+
+    id = db.Column(db.Integer, primary_key=True)
+    codice_produzione = db.Column(db.Text, nullable=False, unique=True)
+    modello = db.Column(db.Text, nullable=False)
+    # Mantiene compatibili i database delle associazioni precedenti.
+    _codice_componente_legacy = db.Column("codice_componente", db.Text, nullable=False, default="")
+    ragione_sociale = db.Column(db.Text, nullable=False)
+    indirizzo_produzione = db.Column(db.Text, nullable=False)
+    una_per_componente = db.Column(db.Boolean, nullable=False, default=False, server_default=db.text("0"))
+
+
 class LottiUsatiLog(db.Model):
     __bind_key__ = "log"
     __tablename__ = "lotti_usati_log"

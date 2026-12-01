@@ -950,8 +950,10 @@ def _risorsa_divisore_multiplo(risorsa: str, count: int, available: set[str]) ->
 
 def _consuntiva_intervallo_gruppo(
     group, now_dt, *, time_exports, closing=None, close_all=False,
-    minuti_non_funzionamento=0, lct=False, causale="",
+    closing_keys=None, minuti_non_funzionamento=0, lct=False, causale="",
 ):
+    if closing_keys is None:
+        closing_keys = {closing} if closing is not None else set()
     # Il gruppo e il suo intervallo devono essere ancora quelli letti dal chiamante.
     result = db.session.execute(
         update(OdpWorkGroup).where(
@@ -975,7 +977,7 @@ def _consuntiva_intervallo_gruppo(
 
     _validate_mask_resources(
         risorsa for member, ordine, _, risorsa in orders
-        if member.Role == ROLE_MASKED and (close_all or _order_key(ordine) == closing)
+        if member.Role == ROLE_MASKED and (close_all or _order_key(ordine) in closing_keys)
     )
     shared = [
         item for item in orders
@@ -1011,7 +1013,7 @@ def _consuntiva_intervallo_gruppo(
         tempo = "0" if masked else _seconds_to_tempo_text(Decimal(elapsed) / divisor)
         runtime.Tempo_funzionamento = "0"
         runtime.data_ultima_attivazione = None
-        if close_all or key == closing:
+        if close_all or key in closing_keys:
             closing_rates[key] = {"risorsa_export": risorsa, "tempo_gruppo": tempo}
         elif active and not masked:
             fase = _fase_corrente_for_export(ordine, stato=runtime)
@@ -1646,21 +1648,14 @@ def _members_for_closure(group: OdpWorkGroup) -> list[OdpWorkGroupMember]:
     ]
 
 
-def prepare_group_for_full_closure(
-    group_uid: str,
+def prepare_group_for_closure(
+    group: OdpWorkGroup,
     *,
+    selected_keys: set[tuple[str, str]] | None = None,
     minuti_non_funzionamento: int = 0,
     time_exports: list,
-) -> tuple[OdpWorkGroup, dict]:
-    """
-    Prepara il gruppo alla chiusura completa:
-    - richiede gruppo Attivo;
-    - attribuisce il tempo maturato ai singoli membri;
-    - lascia i membri in stato Attivo, così la chiusura singola interna può
-      usare la stessa logica AVP dell'ordine normale.
-    """
-    group = _get_group_or_error(group_uid)
-
+) -> dict:
+    """Consuntiva l'intervallo del gruppo e prepara i membri da chiudere."""
     group_status = _norm_text(group.Status)
     if group_status not in {GROUP_STATUS_ATTIVO, GROUP_STATUS_SOSPESO}:
         raise ValueError(f"Gruppo non chiudibile: stato attuale '{group.Status}'.")
@@ -1669,9 +1664,12 @@ def prepare_group_for_full_closure(
     rates = {}
     if uses_group_interval_export(group):
         rates = _consuntiva_intervallo_gruppo(
-            group, now_dt, time_exports=time_exports, close_all=True,
+            group, now_dt, time_exports=time_exports, close_all=selected_keys is None,
+            closing_keys=selected_keys,
             minuti_non_funzionamento=minuti_non_funzionamento,
         )
+        if selected_keys is not None and group_status == GROUP_STATUS_ATTIVO:
+            group.LastActivationAt = now_dt.isoformat(timespec="seconds")
     elif group_status == GROUP_STATUS_ATTIVO:
         assign_elapsed_group_runtime(
             group,
@@ -1682,6 +1680,8 @@ def prepare_group_for_full_closure(
         _deduct_suspended_group_stop(group, minuti_non_funzionamento)
 
     for member in _members_for_closure(group):
+        if selected_keys is not None and (member.IdDocumento, member.IdRiga) not in selected_keys:
+            continue
         rt = _runtime_for_member(member)
         ordine = _order_for_member(member)
         if rt is not None:
@@ -1691,9 +1691,10 @@ def prepare_group_for_full_closure(
         if ordine is not None:
             ordine.StatoOrdine = GROUP_STATUS_ATTIVO
 
-    group.Status = GROUP_STATUS_ATTIVO
-    group.SuspendedAt = None
-    return group, rates
+    if selected_keys is None:
+        group.Status = GROUP_STATUS_ATTIVO
+        group.SuspendedAt = None
+    return rates
 
 
 def member_payload_key(member: OdpWorkGroupMember) -> str:
