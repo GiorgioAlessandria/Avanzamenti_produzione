@@ -315,7 +315,7 @@
 {% include "partials/_nav_offcanvas.j2" %}
 {% if tarature_alerts and tarature_alerts.scadute %}
     <div class="alert alert-danger alert-dismissible rounded-0 border-0 mb-0 py-2 text-center"
-         role="alert">
+         role="alert" id="avviso-tarature-scadute">
         <strong>{{ tarature_alerts.scadute }} strument{{ 'o' if tarature_alerts.scadute == 1 else 'i' }}
             con taratura scaduta.</strong>
         <a class="alert-link ms-2"
@@ -323,6 +323,29 @@
         <button type="button" class="btn-close py-2" data-bs-dismiss="alert"
                 aria-label="Nascondi avviso tarature scadute"></button>
     </div>
+    {% set sessione_operatore = g.get('operator_session') %}
+    {% set ambito_tarature = sessione_operatore.token_hash if sessione_operatore else session.get('tarature_alert_scope', current_user.get_id()) %}
+    <script>
+        (() => {
+            const avviso = document.getElementById("avviso-tarature-scadute");
+            const chiave = "avp:tarature-scadute:" + {{ ambito_tarature|tojson }};
+            try {
+                if (sessionStorage.getItem(chiave) === "chiuso") {
+                    avviso.remove();
+                    return;
+                }
+            } catch (_) {
+                // L'avviso resta disponibile se il browser blocca lo storage.
+            }
+            avviso.addEventListener("close.bs.alert", () => {
+                try {
+                    sessionStorage.setItem(chiave, "chiuso");
+                } catch (_) {
+                    // Bootstrap può chiudere l'avviso anche senza storage.
+                }
+            });
+        })();
+    </script>
 {% endif %}
 {% if lct_home|default(false) and controlli_qualita_da_eseguire|default(0) %}
     <div class="alert alert-warning alert-dismissible rounded-0 border-0 mb-0 py-2 text-center"

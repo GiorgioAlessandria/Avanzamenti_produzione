@@ -264,6 +264,26 @@ body:has(> .home-fill-page, > .home-montaggio-fill) > .toast {
     }
 }
 
+@media screen and (min-width: 576px) and (max-width: 991.98px) {
+    body > .home-fill-page {
+        flex: 0 0 auto;
+    }
+
+    .home-fill-page .home-fill-col > .row {
+        --bs-gutter-x: 1rem;
+    }
+}
+
+@media screen and (min-width: 576px) {
+    .home-fill-page .home-table-scroll > table {
+        overflow-wrap: anywhere;
+    }
+
+    .home-fill-page .home-table-scroll .wg-members {
+        min-width: 0;
+    }
+}
+
 /* Profilo smartphone: contenuti impilati e tabelle scorrevoli senza testo microscopico. */
 @media screen and (max-width: 575.98px) {
     body:has(> .home-fill-page, > .home-montaggio-fill) {
@@ -394,6 +414,24 @@ body:has(> .home-fill-page, > .home-montaggio-fill) > .toast {
     .home-fill-page .home-table-scroll :is(.btn, .form-control, .form-select) {
         font-size: inherit;
         line-height: inherit;
+    }
+}
+
+@media screen and (min-width: 992px) {
+    .home-fill-page .home-table-scroll > table > :is(thead, tbody) > tr > :is(th, td) {
+        padding-inline: .3em;
+    }
+
+    .home-fill-page .home-table-scroll > table > :is(thead, tbody) > tr > :is(th, td):is(
+        :nth-child(1), :nth-child(4), :nth-child(5), :nth-child(7), :nth-child(8), :nth-child(9), :nth-child(11)
+    ) {
+        overflow-wrap: normal;
+    }
+}
+
+@media screen and (min-width: 1200px) {
+    .home-fill-page .home-table-scroll > table > :is(thead, tbody) > tr > :is(th, td):nth-child(3) {
+        overflow-wrap: normal;
     }
 }
 

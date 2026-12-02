@@ -1,7 +1,8 @@
 # auth.py
 import hashlib
+from secrets import token_urlsafe
 
-from flask import Blueprint, render_template, request, redirect, url_for
+from flask import Blueprint, render_template, request, redirect, session, url_for
 from flask_login import login_user, logout_user, current_user
 from app_odp.policy.policy import RbacPolicy
 from app_odp.policy.serbatoi import SERBATOI_OPERATIVI, SERBATOI_QUALITA
@@ -208,6 +209,7 @@ def login():
                 "login.j2",
                 error="Codice di accesso non valido.",
             ), 401
+        session["tarature_alert_scope"] = token_urlsafe(16)
         configured = _configured_login_redirect(user, authenticate=True)
         if configured:
             return redirect(configured)
@@ -291,6 +293,7 @@ def logout():
     row = resolve_operator_session()
     if row is not None:
         revoke_operator_sessions_for_user(row.user_id)
+    session.pop("tarature_alert_scope", None)
     logout_user()
     return redirect(url_for("auth.login"))
 

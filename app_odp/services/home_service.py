@@ -336,14 +336,16 @@ def _get_visible_odp_by_key(
     return ordine
 
 
-def _render_bridge_standard(odp, config=None, *, lct_preview=False):
+def _render_bridge_standard(odp, config=None, *, lct_preview=False, lct_deliveries=None):
     from app_odp.services.documenti_service import _build_metodo_montaggio_lookup
 
     metodo_montaggio_lookup = {} if lct_preview else _build_metodo_montaggio_lookup(odp)
 
-    from app_odp.services.lct_service import uses_lct_home, lct_sections, lct_fresa_busy
+    from app_odp.services.lct_service import consegne_lct, uses_lct_home, lct_home_sections, lct_fresa_busy
     policy = active_policy()
     if lct_preview or uses_lct_home(policy, config):
+        if lct_deliveries is None:
+            lct_deliveries = consegne_lct()
         return {
             f"tbody_lct_{key}": render_template(
                 "partials/_home_lct_rows.j2", odp=rows, lct_home=True,
@@ -351,7 +353,7 @@ def _render_bridge_standard(odp, config=None, *, lct_preview=False):
                 lct_preview=lct_preview,
                 lct_fresa_busy=not lct_preview and lct_fresa_busy(odp, policy.user.username),
             )
-            for key, rows in lct_sections(odp).items()
+            for key, rows in lct_home_sections(odp, lct_deliveries).items()
         }
 
     return {
@@ -425,11 +427,14 @@ def _render_fragments_for_home_config(
     odp: list[InputOdp],
     *,
     lct_preview: bool = False,
+    lct_deliveries: dict | None = None,
 ) -> dict:
     renderer_key = _norm_text(getattr(config, "renderer", "")) or "empty"
 
     if renderer_key == "standard":
-        return _render_bridge_standard(odp, config=config, lct_preview=lct_preview)
+        return _render_bridge_standard(
+            odp, config=config, lct_preview=lct_preview, lct_deliveries=lct_deliveries,
+        )
 
     if renderer_key == "montaggio":
         method_settings = _home_method_settings_for_user(
