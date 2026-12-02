@@ -1,0 +1,123 @@
+{% extends "base.j2" %}
+
+{% block title %}Report tempi di produzione{% endblock %}
+
+{% macro cell_value(value) %}
+    {% if value is integer %}
+        {{ value }}
+    {% elif value is number %}
+        {{ '%.4f'|format(value)|replace('.', ',') }}
+    {% else %}
+        {{ value or '—' }}
+    {% endif %}
+{% endmacro %}
+
+{% macro advances_table(order, columns) %}
+    <div class="table-responsive">
+        <table class="table table-sm table-striped align-middle mb-0">
+            <caption class="visually-hidden">Avanzamenti di {{ order.ordine }}</caption>
+            <thead class="table-light">
+                <tr>
+                    {% for _, label in columns %}
+                        <th scope="col">{{ label }}</th>
+                    {% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in order.dettaglio %}
+                    <tr>
+                        {% for field, _ in columns %}
+                            <td>{{ cell_value(row[field]) }}</td>
+                        {% endfor %}
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% endmacro %}
+
+{% block content %}
+    <main class="container-fluid py-3">
+        <h1 class="h4 mb-3">Report tempi di produzione</h1>
+        <form method="get" action="{{ url_for('main.report_tempi_produzione_page') }}"
+              class="row g-2 align-items-end mb-3">
+            {% if tab_session %}
+                <input type="hidden" name="tab_session" value="{{ tab_session }}">
+            {% endif %}
+            <div class="col-auto">
+                <label for="report-dal" class="form-label">Consuntivazioni dal</label>
+                <input id="report-dal" name="dal" type="date" class="form-control" value="{{ start }}" required>
+            </div>
+            <div class="col-auto">
+                <label for="report-al" class="form-label">Al (incluso)</label>
+                <input id="report-al" name="al" type="date" class="form-control" value="{{ end }}" required>
+            </div>
+            <div class="col-auto">
+                <button type="submit" class="btn btn-primary">Applica</button>
+                <button type="submit" name="formato" value="xlsx" class="btn btn-outline-primary">Scarica Excel</button>
+            </div>
+        </form>
+        {% if error %}
+            <div class="alert alert-danger" role="alert">{{ error }}</div>
+        {% elif not report.ordini %}
+            <p>Nessuna consuntivazione nel periodo selezionato.</p>
+        {% else %}
+            <p class="text-muted small">
+                Ore misurate o attribuite per fase nel periodo selezionato.
+                Apri l'ordine per vedere i singoli avanzamenti, compresi i parziali e i valori manuali o teorici.
+            </p>
+            <div class="table-responsive card">
+                <table class="table table-sm align-middle mb-0">
+                    <caption class="visually-hidden">Ordini di produzione e ore per fase</caption>
+                    <thead class="table-light">
+                        <tr>
+                            <th scope="col">Ordine di produzione</th>
+                            <th scope="col">ID riga</th>
+                            <th scope="col">Codice e descrizione articolo</th>
+                            {% for _, label in report.fasi %}
+                                <th scope="col" class="text-end">{{ label }} (ore)</th>
+                            {% endfor %}
+                            <th scope="col">Avanzamenti</th>
+                        </tr>
+                    </thead>
+                    {% for order in report.ordini %}
+                        {% set detail_id = 'avanzamenti-odp-' ~ loop.index %}
+                        <tbody>
+                            <tr>
+                                <th scope="row" class="text-nowrap">{{ order.ordine }}</th>
+                                <td>
+                                    {% for line_id, _ in order.righe_articolo %}
+                                        <div class="text-nowrap">{{ cell_value(line_id) }}</div>
+                                    {% endfor %}
+                                </td>
+                                <td>
+                                    {% for (_, code), description in order.righe_articolo.items() %}
+                                        <div>
+                                            <strong>{{ code }}</strong>{% if code and description %} · {% endif %}{{ description }}{% if not code and not description %}—{% endif %}
+                                        </div>
+                                    {% endfor %}
+                                </td>
+                                {% for phase, _ in report.fasi %}
+                                    <td class="text-end text-nowrap">{{ cell_value(order.ore_per_fase.get(phase)) }}</td>
+                                {% endfor %}
+                                <td>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap"
+                                            data-bs-toggle="collapse" data-bs-target="#{{ detail_id }}"
+                                            aria-controls="{{ detail_id }}" aria-expanded="false"
+                                            aria-label="Avanzamenti di {{ order.ordine }}">
+                                        Mostra ({{ order.avanzamenti }})
+                                    </button>
+                                </td>
+                            </tr>
+                            <tr id="{{ detail_id }}" class="collapse">
+                                <td colspan="{{ report.fasi|length + 4 }}" class="p-3">
+                                    {{ advances_table(order, advance_columns) }}
+                                </td>
+                            </tr>
+                        </tbody>
+                    {% endfor %}
+                </table>
+            </div>
+        {% endif %}
+    </main>
+{% endblock %}

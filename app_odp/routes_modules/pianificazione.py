@@ -189,6 +189,21 @@ def _chiavi_fasi(orders, key, members):
     return keys
 
 
+def _assegnazione_completa(piani, numero_fasi, operatore_id):
+    return (
+        len(piani) == numero_fasi
+        and all(piano.operatore_id == operatore_id for piano in piani)
+        and len({(piano.giorno, piano.minuto_inizio) for piano in piani}) == 1
+    )
+
+
+def _in_lavorazione(gruppo, ordini):
+    stato_attivo = GROUP_STATUS_ATTIVO.casefold()
+    return (
+        gruppo is not None and _norm_text(gruppo.Status).casefold() == stato_attivo
+    ) or any(_dashboard_stato_norm(ordine).casefold() == stato_attivo for ordine in ordini)
+
+
 @main_bp.route("/pianificazione-produzione", methods=["GET", "POST"])
 @operator_or_login_required
 def pianificazione_produzione():
@@ -301,6 +316,10 @@ def pianificazione_produzione():
             for plan in existing:
                 db.session.delete(plan)
         else:
+            if not _assegnazione_completa(existing, len(keys), operator_id) and _in_lavorazione(
+                group, (orders[doc, row] for doc, row, _ in keys)
+            ):
+                abort(409, description="La lavorazione è già attiva. Ricarica il calendario.")
             try:
                 giorno = date.fromisoformat(request.form.get("giorno", ""))
             except ValueError:
@@ -364,9 +383,9 @@ def pianificazione_produzione():
         start_times = {plan.minuto_inizio for plan in existing}
         if assigned and (operator_id not in assigned or not assigned <= operators.keys()):
             continue
-        scheduled = assigned and len(dates) == 1 and len(start_times) == 1 and len(existing) == len(keys) and all(
-            plan.operatore_id == operator_id for plan in existing
-        )
+        scheduled = _assegnazione_completa(existing, len(keys), operator_id)
+        if not scheduled and _in_lavorazione(group, (orders[doc, row] for doc, row, _ in keys)):
+            continue
         giorno = next(iter(dates)) if len(dates) == 1 else None
         minuto_inizio = next(iter(start_times)) if len(start_times) == 1 else None
         if scheduled and (giorno > sunday or (minuto_inizio is None and giorno < monday)):
