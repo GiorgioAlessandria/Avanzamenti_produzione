@@ -1,4 +1,4 @@
-﻿# region LIBRERIE
+# region LIBRERIE
 """
 Programma per l'acquisizione dei dati dalle view di produzione verso il db
 """
@@ -17,7 +17,6 @@ import pandas as pd
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 from sqlalchemy import create_engine, event
-import functools as ft
 from zoneinfo import ZoneInfo
 from datetime import datetime, time, timedelta
 import time as time_mod
@@ -470,71 +469,26 @@ def inserimento_dati_fasi_in_odp(
     :rtype: DataFrame
     """
 
-    num_fase_per_odp = generazione_lista(
-        df=df_odpfasi, chiavi=chiavi, rename_col="NumFase", list_columns=["NumFase"]
-    ).set_index(["IdDocumento", "IdRiga"])
-
-    cod_lavorazione_per_odp = generazione_lista(
-        df=df_odpfasi,
-        chiavi=chiavi,
-        rename_col="CodLavorazione",
-        list_columns=["CodLavorazione"],
-    ).set_index(["IdDocumento", "IdRiga"])
-
-    cod_risorsa_prod_per_odp = generazione_lista(
-        df=df_odpfasi,
-        chiavi=chiavi,
-        rename_col="CodRisorsaProd",
-        list_columns=["CodRisorsaProd"],
-    ).set_index(["IdDocumento", "IdRiga"])
-
-    cod_reparto_per_odp = generazione_lista(
-        df=df_odpfasi,
-        chiavi=chiavi,
-        rename_col="CodReparto",
-        list_columns=["CodReparto"],
-    ).set_index(["IdDocumento", "IdRiga"])
-
-    data_inizio_sched_per_odp = generazione_lista(
-        df=df_odpfasi,
-        chiavi=chiavi,
-        rename_col="DataInizioSched",
-        list_columns=["DataInizioSched"],
-    ).set_index(["IdDocumento", "IdRiga"])
-
-    data_fine_sched_per_odp = generazione_lista(
-        df=df_odpfasi,
-        chiavi=chiavi,
-        rename_col="DataFineSched",
-        list_columns=["DataFineSched"],
-    ).set_index(["IdDocumento", "IdRiga"])
-
-    tempo_previsto_lavoraz_per_odp = generazione_lista(
-        df=df_odpfasi,
-        chiavi=chiavi,
-        rename_col="TempoPrevistoLavoraz",
-        list_columns=["TempoPrevistoLavoraz"],
-    ).set_index(["IdDocumento", "IdRiga"])
-
-    tempo_attrezzaggio_odp = generazione_lista(
-        df=df_odpfasi,
-        chiavi=chiavi,
-        rename_col="TempoAttrezzaggio",
-        list_columns=["TempoAttrezzaggio"],
-    ).set_index(["IdDocumento", "IdRiga"])
-
-    df_dizionari = [
-        num_fase_per_odp,
-        cod_lavorazione_per_odp,
-        cod_risorsa_prod_per_odp,
-        cod_reparto_per_odp,
-        data_inizio_sched_per_odp,
-        data_fine_sched_per_odp,
-        tempo_previsto_lavoraz_per_odp,
-        tempo_attrezzaggio_odp,
+    colonne_fase = [
+        "NumFase",
+        "CodLavorazione",
+        "CodRisorsaProd",
+        "CodReparto",
+        "DataInizioSched",
+        "DataFineSched",
+        "TempoPrevistoLavoraz",
+        "TempoAttrezzaggio",
     ]
-    df_fasi_raggruppate = ft.reduce(
-        lambda left, right: pd.merge(left, right, on=chiavi), df_dizionari
+    fasi_distinte = df_odpfasi.dropna(subset=["NumFase"]).drop_duplicates(
+        subset=[*chiavi, "NumFase"]
+    )
+    # Tutti i campi devono conservare la stessa posizione della fase, anche con valori uguali o mancanti.
+    df_fasi_raggruppate = fasi_distinte.groupby(chiavi, dropna=False)[colonne_fase].agg(
+        lambda values: json.dumps(
+            values.astype(object).where(values.notna(), None).tolist(),
+            ensure_ascii=False,
+            default=str,
+        )
     )
 
     df_odp = df_odp.set_index(["IdDocumento", "IdRiga"])

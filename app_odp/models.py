@@ -1910,6 +1910,16 @@ class OdpPianificazione(db.Model):
     Fase = db.Column(db.Text, primary_key=True)
     giorno = db.Column(db.Date, nullable=False)
     operatore_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"))
+    minuto_inizio = db.Column(db.Integer)
+
+
+class OdpOrarioEccezione(db.Model):
+    __tablename__ = "odp_orario_eccezioni"
+
+    operatore_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    giorno = db.Column(db.Date, primary_key=True)
+    inizio = db.Column(db.Integer, nullable=False)
+    fine = db.Column(db.Integer, nullable=False)
 
 
 class ProductionCapacityCalendar(db.Model):

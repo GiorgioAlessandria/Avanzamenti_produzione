@@ -1,13 +1,14 @@
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from decimal import Decimal
+from math import ceil
 from secrets import compare_digest, token_urlsafe
 
 from flask import abort, redirect, render_template, request, session, url_for
 from sqlalchemy import func, text
 from sqlalchemy.dialects.sqlite import insert
 
-from app_odp.models import InputOdp, OdpPianificazione, OdpWorkGroup, User, db, user_roles
+from app_odp.models import InputOdp, OdpOrarioEccezione, OdpPianificazione, OdpWorkGroup, Risorse, User, db, user_roles
 from app_odp.operator_session import active_policy, active_token, active_user, operator_or_login_required
 from app_odp.policy.policy import RbacPolicy
 from app_odp.routes_blueprint import main_bp
@@ -15,13 +16,16 @@ from app_odp.services.dashboard_service import (
     _dashboard_data_fine_prevista,
     _dashboard_fase_attiva,
     _dashboard_is_chiusa,
+    _dashboard_model_label_map,
     _dashboard_order_label,
     _dashboard_reparto_attivo,
     _dashboard_reparti_label_map,
+    _dashboard_risorsa_attiva,
     _dashboard_stato_norm,
     _dashboard_today,
 )
 from app_odp.services.kpi_service import _kpi_jsonish_list
+from app_odp.services.giorni_lavorativi_service import giorni_non_lavorativi_nel_periodo, motivo_non_lavorativo
 from app_odp.services.home_service import _home_reparto_code, _home_reparto_configs_query, _policy_can_access_home_config
 from app_odp.services.order_helpers import _fase_to_int, _norm_text, _parse_phase_list, _parse_qty_decimal
 from app_odp.services.ordini_gruppi_service import (
@@ -29,6 +33,111 @@ from app_odp.services.ordini_gruppi_service import (
     ROLE_MASKED, _members_for_closure,
 )
 from app_odp.services.ordini_query_service import _base_odp_query
+
+INIZIO_CALENDARIO = 7 * 60
+FINE_CALENDARIO = 18 * 60 + 30
+PASSO_CALENDARIO = 30
+ORARIO_STANDARD = (8 * 60, 17 * 60 + 30)
+ORARIO_VENERDI = (8 * 60, 12 * 60)
+
+
+def _orario(minuti):
+    ore, minuti = divmod(minuti, 60)
+    return f"{ore:02d}:{minuti:02d}"
+
+
+def _minuto(orario):
+    if len(orario) != 5:
+        raise ValueError
+    valore = time.fromisoformat(orario)
+    minuto = valore.hour * 60 + valore.minute
+    if not INIZIO_CALENDARIO <= minuto <= FINE_CALENDARIO or minuto % PASSO_CALENDARIO:
+        raise ValueError
+    return minuto
+
+
+def _turno(giorno, eccezioni, chiusure):
+    if giorno.weekday() >= 5:
+        return None
+    if giorno in eccezioni:
+        return eccezioni[giorno]
+    if giorno in chiusure:
+        return None
+    return ORARIO_VENERDI if giorno.weekday() == 4 else ORARIO_STANDARD
+
+
+def _segmenti(row, primo_giorno, ultimo_giorno, eccezioni, chiusure):
+    giorno = row["giorno"]
+    start = row["minuto_inizio"]
+    residuo = row["minuti"]
+    continuazione = False
+    while giorno <= ultimo_giorno:
+        turno = _turno(giorno, eccezioni, chiusure)
+        if turno is not None:
+            apertura, chiusura = turno
+            start = max(start, apertura)
+            if start < chiusura:
+                durata = min(residuo, chiusura - start)
+                residuo -= durata
+                if giorno >= primo_giorno:
+                    yield giorno, {
+                        "row": row, "start": start, "chiusura": chiusura, "minuti": durata,
+                        "ripresa": continuazione, "prosegue": residuo > 0,
+                    }
+                if residuo == 0:
+                    return
+                continuazione = True
+        if giorno == ultimo_giorno:
+            return
+        giorno += timedelta(days=1)
+        start = INIZIO_CALENDARIO
+
+
+def _timeline(segments):
+    corsie = []
+    events = []
+    for segment in sorted(segments, key=lambda item: (item["start"], item["row"]["riferimento"])):
+        start = segment["start"]
+        end = start + ceil(segment["minuti"])
+        rendered_end = min(max(end, start + PASSO_CALENDARIO), segment["chiusura"])
+        lane = next((index for index, boundary in enumerate(corsie) if boundary <= start), len(corsie))
+        if lane == len(corsie):
+            corsie.append(rendered_end)
+        else:
+            corsie[lane] = rendered_end
+        duration = FINE_CALENDARIO - INIZIO_CALENDARIO
+        events.append({
+            **segment,
+            "lane": lane,
+            "top": (start - INIZIO_CALENDARIO) / duration * 100,
+            "height": (rendered_end - start) / duration * 100,
+            "inizio": _orario(start),
+            "end": _orario(end),
+        })
+    return events, len(corsie) or 1
+
+
+def _salva_eccezione(operatore_id):
+    try:
+        giorno = date.fromisoformat(request.form.get("giorno", ""))
+        if giorno.weekday() >= 5:
+            raise ValueError
+        key = {"operatore_id": operatore_id, "giorno": giorno}
+        if request.form.get("rimuovi") == "1":
+            OdpOrarioEccezione.query.filter_by(**key).delete()
+        else:
+            inizio = _minuto(request.form.get("ora_inizio", ""))
+            fine = _minuto(request.form.get("ora_fine", ""))
+            if inizio >= fine:
+                raise ValueError
+            statement = insert(OdpOrarioEccezione).values(**key, inizio=inizio, fine=fine)
+            db.session.execute(statement.on_conflict_do_update(
+                index_elements=["operatore_id", "giorno"], set_={"inizio": inizio, "fine": fine},
+            ))
+    except ValueError:
+        abort(400, description="Scegli un giorno feriale e un intervallo valido tra le 07:00 e le 18:30.")
+    db.session.commit()
+    return giorno
 
 
 def _minuti_produzione(ordine):
@@ -117,6 +226,12 @@ def pianificazione_produzione():
     previous_week = date.fromordinal(ordinal - 7) if ordinal > 7 else None
     next_week = date.fromordinal(ordinal + 7) if ordinal + 7 <= last_day else None
 
+    def redirect_to_week(giorno):
+        return redirect(url_for(
+            "main.pianificazione_produzione", settimana=giorno.isoformat(), reparto=reparto,
+            operatore=operator_id, tab_session=active_token() or None,
+        ), code=303)
+
     if request.method == "POST":
         if operator_id is None:
             abort(403)
@@ -124,6 +239,8 @@ def pianificazione_produzione():
         if not token or not compare_digest(token.encode(), request.form.get("csrf_token", "").encode()):
             abort(400, description="Ricarica la pagina prima di salvare.")
         db.session.execute(text("BEGIN IMMEDIATE"))
+        if request.form.get("azione") == "eccezione_orario":
+            return redirect_to_week(_salva_eccezione(operator_id))
 
     orders = {}
     groups_by_order = {}
@@ -188,6 +305,19 @@ def pianificazione_produzione():
                 giorno = date.fromisoformat(request.form.get("giorno", ""))
             except ValueError:
                 abort(400, description="Data di pianificazione non valida.")
+            orari_esistenti = {plan.minuto_inizio for plan in existing}
+            minuto_inizio = next(iter(orari_esistenti)) if len(orari_esistenti) == 1 else None
+            if "ora_inizio" in request.form:
+                try:
+                    minuto_inizio = _minuto(request.form["ora_inizio"])
+                except ValueError:
+                    abort(400, description="Ora di inizio non valida.")
+                exception = db.session.get(OdpOrarioEccezione, (operator_id, giorno))
+                eccezioni_giorno = {giorno: (exception.inizio, exception.fine)} if exception else {}
+                chiusure_giorno = {giorno} if not exception and motivo_non_lavorativo(giorno) else set()
+                turno = _turno(giorno, eccezioni_giorno, chiusure_giorno)
+                if turno is None or not turno[0] <= minuto_inizio < turno[1]:
+                    abort(400, description="Scegli un’ora di inizio durante il turno di lavoro del giorno selezionato.")
             for doc, row, phase in keys:
                 runtime = orders[(doc, row)].runtime_row
                 if runtime and _norm_text(runtime.Stato_odp).casefold() == "attivo":
@@ -197,27 +327,28 @@ def pianificazione_produzione():
             if group and group.Status == GROUP_STATUS_ATTIVO and group.OperatoreId not in (None, operator_id):
                 abort(409, description="Sospendi il gruppo attivo prima di cambiare operatore.")
             statement = insert(OdpPianificazione).values([
-                dict(IdDocumento=doc, IdRiga=row, Fase=phase, giorno=giorno, operatore_id=operator_id)
+                dict(IdDocumento=doc, IdRiga=row, Fase=phase, giorno=giorno,
+                     operatore_id=operator_id, minuto_inizio=minuto_inizio)
                 for doc, row, phase in keys
             ])
             db.session.execute(statement.on_conflict_do_update(
                 index_elements=["IdDocumento", "IdRiga", "Fase"],
-                set_={"giorno": statement.excluded.giorno, "operatore_id": statement.excluded.operatore_id},
+                set_={
+                    "giorno": statement.excluded.giorno,
+                    "operatore_id": statement.excluded.operatore_id,
+                    "minuto_inizio": statement.excluded.minuto_inizio,
+                },
             ))
         db.session.commit()
-        return redirect(url_for(
-            "main.pianificazione_produzione",
-            settimana=(giorno or monday).isoformat(),
-            reparto=reparto,
-            operatore=operator_id,
-            tab_session=active_token() or None,
-        ), code=303)
+        return redirect_to_week(giorno or monday)
 
     if not session.get("pianificazione_csrf"):
         session["pianificazione_csrf"] = token_urlsafe(32)
     calendar = defaultdict(list)
+    timed = []
     backlog = []
     seen = set()
+    nomi_risorse = _dashboard_model_label_map(Risorse) if orders else {}
     for key, ordine in orders.items():
         group, members = groups_by_order.get(key, (None, ()))
         if group:
@@ -230,19 +361,28 @@ def pianificazione_produzione():
         existing = [plans[k] for k in keys if k in plans]
         assigned = {plan.operatore_id for plan in existing} & active_assignees
         dates = {plan.giorno for plan in existing}
+        start_times = {plan.minuto_inizio for plan in existing}
         if assigned and (operator_id not in assigned or not assigned <= operators.keys()):
             continue
-        scheduled = assigned and len(dates) == 1 and len(existing) == len(keys) and all(
+        scheduled = assigned and len(dates) == 1 and len(start_times) == 1 and len(existing) == len(keys) and all(
             plan.operatore_id == operator_id for plan in existing
         )
         giorno = next(iter(dates)) if len(dates) == 1 else None
-        if scheduled and not monday <= giorno <= sunday:
+        minuto_inizio = next(iter(start_times)) if len(start_times) == 1 else None
+        if scheduled and (giorno > sunday or (minuto_inizio is None and giorno < monday)):
             continue
         dettagli = [
             (orders[(doc, row)], phase, _minuti_produzione(orders[(doc, row)]))
             for doc, row, phase in keys
         ]
         due_dates = [value for order, _, _ in dettagli if (value := _dashboard_data_fine_prevista(order))]
+        componenti = []
+        for componente, fase, minuti in dettagli:
+            risorsa = _dashboard_risorsa_attiva(componente)
+            componenti.append((
+                _dashboard_order_label(componente), componente.IdRiga, componente.CodArt,
+                componente.DesArt, fase, minuti, nomi_risorse.get(risorsa, risorsa), risorsa,
+            ))
         tipo = ""
         if group:
             if group.GroupType == GROUP_TYPE_MASCHERATO:
@@ -254,24 +394,46 @@ def pianificazione_produzione():
         row = {
             "ordine": ordine,
             "riferimento": tipo or _dashboard_order_label(ordine),
-            "dettagli": [
-                (_dashboard_order_label(order), order.IdRiga, order.CodArt, order.DesArt, phase, minuti)
-                for order, phase, minuti in dettagli
-            ],
+            "dettagli": componenti,
             "gruppo": group.GroupUid if group else "",
             "fase": _dashboard_fase_attiva(ordine),
             "stato": group.Status if group else _dashboard_stato_norm(ordine),
             "scadenza": min(due_dates, default=None),
             "giorno": giorno,
+            "minuto_inizio": minuto_inizio,
+            "ora_inizio": _orario(minuto_inizio) if minuto_inizio is not None else "",
             "ha_piano": bool(existing),
             "piano_parziale": bool(assigned and not scheduled),
             "minuti": max(minuti for _, _, minuti in dettagli),
             "zero_count": sum(minuti == 0 for _, _, minuti in dettagli),
         }
-        if scheduled:
+        if scheduled and minuto_inizio is not None:
+            timed.append(row)
+        elif scheduled:
             calendar[giorno].append(row)
         else:
             backlog.append(row)
+
+    primo_giorno = min((row["giorno"] for row in timed), default=monday)
+    primo_giorno = min(monday, primo_giorno)
+    eccezioni = {}
+    chiusure = {}
+    if operator_id is not None:
+        eccezioni = {
+            entry.giorno: (entry.inizio, entry.fine)
+            for entry in OdpOrarioEccezione.query.filter_by(operatore_id=operator_id)
+            .filter(OdpOrarioEccezione.giorno.between(primo_giorno, sunday))
+        }
+        chiusure = {
+            date.fromisoformat(entry["data"]): entry["descrizione"]
+            for entry in giorni_non_lavorativi_nel_periodo(primo_giorno, sunday)
+        }
+    giorni = [date.fromordinal(day) for day in range(ordinal, sunday.toordinal() + 1)]
+    fasce_giorni = {day: _turno(day, eccezioni, chiusure) for day in giorni}
+    segmenti = defaultdict(list)
+    for row in timed:
+        for day, segmento in _segmenti(row, monday, sunday, eccezioni, chiusure):
+            segmenti[day].append(segmento)
 
     for rows in calendar.values():
         rows.sort(key=lambda row: row["riferimento"])
@@ -279,10 +441,27 @@ def pianificazione_produzione():
     return render_template(
         "pianificazione_produzione.j2",
         calendar=calendar,
-        days=[date.fromordinal(day) for day in range(ordinal, sunday.toordinal() + 1)],
+        timeline={day: _timeline(rows) for day, rows in segmenti.items()},
+        impiego_giorni={day: sum(segmento["minuti"] for segmento in rows) for day, rows in segmenti.items()},
+        fasce_giorni={
+            day: tuple(map(_orario, turno)) if turno else None
+            for day, turno in fasce_giorni.items()
+        },
+        eccezioni=[
+            (day, _orario(inizio), _orario(fine))
+            for day, (inizio, fine) in sorted(eccezioni.items()) if monday <= day <= sunday
+        ],
+        chiusure=chiusure,
+        fasce=[
+            _orario(minute) for minute in range(INIZIO_CALENDARIO, FINE_CALENDARIO + 1, PASSO_CALENDARIO)
+        ],
+        days=giorni,
         backlog=backlog,
         zero_count=sum(row["zero_count"] for row in backlog)
-        + sum(row["zero_count"] for rows in calendar.values() for row in rows),
+        + sum(row["zero_count"] for rows in calendar.values() for row in rows)
+        + sum(row["zero_count"] for row in {
+            id(segmento["row"]): segmento["row"] for rows in segmenti.values() for segmento in rows
+        }.values()),
         operators=operators,
         operator_filter=operator_id,
         departments=departments,

@@ -3,7 +3,7 @@ from flask_login import LoginManager
 from .filters import register_filters
 from app_odp.services.operator_identity import display_username
 from app_odp.operator_session import active_user, active_policy, active_token
-from app_odp.models import OdpPianificazione, db, Permissions, User
+from app_odp.models import OdpOrarioEccezione, OdpPianificazione, db, Permissions, User
 from app_odp import (
     logistica_models,
     serbatoi_models,
@@ -47,12 +47,15 @@ def _ensure_pianificazione_schema() -> None:
     with db.engine.begin() as connection:
         connection.execute(text("BEGIN IMMEDIATE"))
         OdpPianificazione.__table__.create(connection, checkfirst=True)
-        columns = inspect(connection).get_columns("odp_pianificazione")
-        if not any(column["name"] == "operatore_id" for column in columns):
+        OdpOrarioEccezione.__table__.create(connection, checkfirst=True)
+        columns = {column["name"] for column in inspect(connection).get_columns("odp_pianificazione")}
+        if "operatore_id" not in columns:
             connection.execute(text(
                 "ALTER TABLE odp_pianificazione ADD COLUMN "
                 "operatore_id INTEGER REFERENCES users(id) ON DELETE SET NULL"
             ))
+        if "minuto_inizio" not in columns:
+            connection.execute(text("ALTER TABLE odp_pianificazione ADD COLUMN minuto_inizio INTEGER"))
 
 
 def _ensure_priorita_schema() -> None:
