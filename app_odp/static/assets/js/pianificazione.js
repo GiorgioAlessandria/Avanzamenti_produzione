@@ -1,6 +1,16 @@
 (() => {
+    if (!HTMLFormElement.prototype.requestSubmit) return;
+
+    for (const form of document.querySelectorAll("[data-planning-filter]")) {
+        const button = form.querySelector("[data-planning-filter-submit]");
+        if (button) button.hidden = true;
+        for (const control of form.querySelectorAll('select, input[type="date"]')) {
+            control.addEventListener("change", () => form.requestSubmit());
+        }
+    }
+
     const board = document.querySelector("[data-planning-board]");
-    if (!board || !HTMLFormElement.prototype.requestSubmit) return;
+    if (!board) return;
 
     let order = null;
     let highlightedSlot = null;

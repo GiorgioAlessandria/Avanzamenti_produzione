@@ -178,6 +178,7 @@ def _ordini_per_fase(rows, tab, ubicazione, fasi):
             key = target_tab, target_id
             if key not in gruppi:
                 gruppi[key] = dict(titolo=titolo, info=info, codice=row["codice"],
+                                   codice_oss=row.get("codice_oss", ""),
                                    descrizione=row.get("descrizione", ""),
                                    fase=fase["codice"],
                                    tab=target_tab, id=target_id, quantita=0,
@@ -586,10 +587,11 @@ def serbatoi_page():
             status = "; ".join(f'{f["nome"]}: {quantita_fasi[f["codice"]]}' for f in FASI_ODP if quantita_fasi[f["codice"]]) or "Da verificare"
             if pezzi_rettificati:
                 status += " · Rettifica visiva"
-            rows.append(dict(id=p.id, titolo=p.riferimento, codice=s.record(s.Articolo, p.articolo_id).codice_lav,
+            articolo = s.record(s.Articolo, p.articolo_id)
+            rows.append(dict(id=p.id, titolo=p.riferimento, codice=articolo.codice_lav, codice_oss=articolo.codice_oss,
                              info=p.riferimento_stock, stato=status, quantita=p.quantita, oggetto=p,
                              fasi=quantita_fasi, avviso_fase=warning, scadenza=scadenza,
-                             consegne_cliente=consegne_odp.get(p.id, ()),
+                             consegne_cliente=consegne_odp.get(p.id, []),
                              avviso_sgancio=p.avviso_sgancio,
                              rettifica=rettifica, pezzi_rettificati=pezzi_rettificati,
                              residuo_rettifica=residuo_rettifica))
@@ -800,6 +802,7 @@ def serbatoi_page():
         cliente_id=detail.id, fase="rientro"
     ).first())
     trace, docs, impegni, disponibilita, stati, avvisi = [], [], [], [], {}, []
+    ddt_modificabili = set()
     provenienza_ddt, odp_per_spezzone, prelievi_spezzone, ddt_ricezioni = [], [], [], {}
     produzioni_collegate = set()
     clienti_produzione = []
@@ -837,6 +840,8 @@ def serbatoi_page():
             scostamento_prezzo = s.scostamento_prezzo_barre(selected["prezzo"], riferimento_dettaglio)
     elif tab in ("magazzino", "spezzoni", "storico", "spediti") and detail:
         trace, docs = s.tracciabilita(detail)
+        if tab in ("storico", "spediti") and detail.tipo == "Materiale":
+            ddt_modificabili = s.movimenti_ddt_precedenti(trace, docs)
         if tab == "spezzoni":
             documenti_spezzone = s.documenti_spezzone(detail)
             prelievi_spezzone = s.Consumo.query.join(s.Lotto, s.Lotto.id == s.Consumo.lotto_id).filter(
@@ -898,7 +903,7 @@ def serbatoi_page():
                            odp_assegnabili=odp_assegnabili, odp_esclusi=odp_esclusi,
                            articoli=articoli, clienti=[c for c in clienti if not c.archiviato and riepilogo_cliente(c.id)["fasi"]["spedito"] < c.quantita] if tab == "clienti" else clienti,
                            produzioni=produzioni, lotti=lotti, barre=barre,
-                           fornitori=lista_fornitori, trace=trace, docs=docs, impegni=impegni,
+                           fornitori=lista_fornitori, trace=trace, docs=docs, ddt_modificabili=ddt_modificabili, impegni=impegni,
                            disponibilita=disponibilita, stati=stati, esclusi=avvisi,
                            provenienza_ddt=provenienza_ddt, documenti_spezzone=documenti_spezzone,
                            odp_per_spezzone=odp_per_spezzone, prelievi_spezzone=prelievi_spezzone,
@@ -936,7 +941,8 @@ def serbatoi_azione():
         abort(400, "Sessione del modulo scaduta. Ricaricare la pagina.")
     action = data.get("azione", "")
     production_actions = {"sync", "avanza", "assegna_odp", "assegna_magazzino", "libera_impegno",
-                          "libera_materiale", "consuma", "libera_lotto_spezzoni", "riconcilia", "riconcilia_cliente"}
+                          "libera_materiale", "consuma", "libera_lotto_spezzoni", "riconcilia", "riconcilia_cliente",
+                          "correggi_ddt_precedente"}
     all_actions = {"articolo", "catalogo_precedente", "attivo", "fasi", "parametri", "tempistiche",
                    "esaurisci_barre",
                    "barre", "ricevi", "taglia", "collega_barre_erp", "conferma_barre_manuali",
@@ -1040,6 +1046,11 @@ def serbatoi_azione():
                                            data.get("ddt"), data.get("scarti"), user)
                 if data.get("tab") == "storico" or lotto.stato == cq.STATO_CQ:
                     lotto_avanzato = lotto
+            elif action == "correggi_ddt_precedente":
+                changed = int(s.correggi_ddt_precedente(
+                    data.get("id"), data.get("movimento_id"), data.get("ddt_precedente"),
+                    data.get("ddt"), user,
+                ))
             elif action == "riconcilia":
                 s.riconcilia_produzione(data.get("produzione_id"), data.get("quantita"), data.get("note"), user)
             elif action == "riconcilia_cliente":
@@ -1061,6 +1072,10 @@ def serbatoi_azione():
             flash("Rettifica registrata nel magazzino Serbatoi." if action == "completa_rettifica" else "Rettifica visiva rimossa.", "success")
             return redirect(_url(tab="produzione", id=data.get("produzione_id"),
                                  fase="", q=""))
+        if action == "correggi_ddt_precedente":
+            flash("Numero DDT salvato.", "success")
+            tab_spedizione = "storico" if data.get("tab") == "storico" else "spediti"
+            return redirect(_url(tab=tab_spedizione, id=data.get("id"), q=""))
         flash("Operazione registrata." + (" " + " ".join(notices) if notices else ""), "success")
         if cliente_operativo is not None or (data.get("tab") == "clienti" and old):
             if lotto_avanzato is not None and lotto_avanzato.stato == cq.STATO_CQ:

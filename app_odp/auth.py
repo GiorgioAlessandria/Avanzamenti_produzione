@@ -58,6 +58,11 @@ LOGIN_START_PAGES = {
         "main.impostazioni",
         ("impostazioni_utente",),
     ),
+    "etichette_scorta": (
+        "Stampa etichette di scorta",
+        "main.stampa_etichette_scorta",
+        ("stampa_etichette_scorta",),
+    ),
 }
 
 
@@ -170,6 +175,9 @@ def _get_post_login_redirect(user):
     if policy.can("fresa_serbatoi"):
         return url_for("main.serbatoi_qualita", tab_session=create_operator_session(user))
 
+    if policy.can("stampa_etichette_scorta"):
+        return url_for("main.stampa_etichette_scorta", tab_session=create_operator_session(user))
+
     return None
 
 
@@ -266,6 +274,9 @@ def login():
         if policy.can("fresa_serbatoi"):
             login_user(user)
             return redirect(url_for("main.serbatoi_qualita", tab_session=create_operator_session(user)))
+
+        if policy.can("stampa_etichette_scorta"):
+            return redirect(url_for("main.stampa_etichette_scorta", tab_session=create_operator_session(user)))
 
         return render_template(
             "login.j2",

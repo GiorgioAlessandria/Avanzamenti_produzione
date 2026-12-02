@@ -728,6 +728,7 @@ def _ensure_builtin_permissions() -> None:
         "storico_ordini": "Storico ordini",
         "pianificazione_produzione": "Pianificazione degli ordini per gli operatori del reparto",
         "scorte_segnalazione_libera": ("Segnalazione scorte con testo libero"),
+        "stampa_etichette_scorta": "Stampa etichette di scorta",
         "all_serbatoi": "Serbatoi: accesso a tutte le sezioni",
         "produzione_serbatoi": "Serbatoi: ordini cliente, ODP e stock, spedizioni e controllo qualità",
         "fresa_serbatoi": "Serbatoi: accesso al solo controllo qualità",

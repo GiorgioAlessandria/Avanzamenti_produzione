@@ -92,7 +92,8 @@
                         {% endfor %}
                     </ul>
                 {% endif %}
-                <form method="post" class="d-flex flex-wrap gap-1 mt-2" data-planning-form>
+                <form method="post" class="d-flex flex-wrap gap-1 mt-2" data-planning-form
+                      action="{{ url_for('main.pianificazione_produzione', reparto=reparto, operatore=operator_filter, settimana=monday.isoformat()) }}">
                     {% if tab_session %}<input type="hidden" name="tab_session" value="{{ tab_session }}">{% endif %}
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <input type="hidden" name="documento" value="{{ row.ordine.IdDocumento }}">
@@ -119,10 +120,10 @@
 {% block content %}
     <main class="container-fluid planning-page" aria-label="Pianificazione produzione">
         {% if not departments %}
-            <p class="alert alert-warning">Nessun reparto abilitato per questo utente.</p>
+            <p class="alert alert-warning">Nessun ordine di produzione aperto nei reparti abilitati.</p>
         {% else %}
             <div class="planning-controls d-flex flex-wrap align-items-end gap-2">
-                <form method="get" class="d-flex flex-wrap align-items-end gap-2">
+                <form method="get" class="d-flex flex-wrap align-items-end gap-2" data-planning-filter>
                     {% if tab_session %}<input type="hidden" name="tab_session" value="{{ tab_session }}">{% endif %}
                     <input type="hidden" name="settimana" value="{{ monday.isoformat() }}">
                     <div>
@@ -134,11 +135,11 @@
                         </select>
                     </div>
                     {% if departments|length > 1 %}
-                        <button type="submit" class="btn btn-sm btn-outline-secondary">Cambia reparto</button>
+                        <button type="submit" class="btn btn-sm btn-outline-secondary" data-planning-filter-submit>Cambia reparto</button>
                     {% endif %}
                 </form>
 
-                <form method="get" class="d-flex flex-wrap align-items-end gap-2">
+                <form method="get" class="d-flex flex-wrap align-items-end gap-2" data-planning-filter>
                     {% if tab_session %}<input type="hidden" name="tab_session" value="{{ tab_session }}">{% endif %}
                     <input type="hidden" name="reparto" value="{{ reparto }}">
                     <div>
@@ -153,13 +154,14 @@
                             {% endfor %}
                         </select>
                     </div>
-                    <button type="submit" class="btn btn-sm btn-primary" {% if not operators %}disabled{% endif %}>Mostra</button>
+                    <button type="submit" class="btn btn-sm btn-primary" data-planning-filter-submit {% if not operators %}disabled{% endif %}>Mostra</button>
                 </form>
             </div>
 
             {% if not operator_filter %}
                 <p class="alert alert-warning">Nessun operatore assegnato al responsabile per questo reparto.</p>
             {% else %}
+                {% set planning_action = url_for('main.pianificazione_produzione', reparto=reparto, operatore=operator_filter, settimana=monday.isoformat()) %}
                 {% if zero_count %}
                     <div class="alert alert-danger py-1 px-2 mb-0 small" role="alert">
                         <strong>Allarme tempo di produzione.</strong>
@@ -198,7 +200,12 @@
                         <section class="planning-panel" aria-labelledby="titolo-settimana">
                             <div class="planning-panel-header">
                                 <div>
-                                    <h2 class="h5 mb-1" id="titolo-settimana">Calendario di {{ operators[operator_filter] }}</h2>
+                                    <h2 class="h5 mb-1 d-flex flex-wrap align-items-center gap-2" id="titolo-settimana">
+                                        Calendario di {{ operators[operator_filter] }}
+                                        <span class="badge rounded-pill text-bg-light border fw-normal" id="planning-assigned-count">
+                                            {{ ordini_assegnati }} {{ 'ordine assegnato' if ordini_assegnati == 1 else 'ordini assegnati' }}
+                                        </span>
+                                    </h2>
                                     <div class="small text-muted">{{ monday.strftime('%d/%m/%Y') }} – {{ working_days[-1].strftime('%d/%m/%Y') }}</div>
                                 </div>
                                 <nav aria-label="Navigazione settimanale" class="d-flex flex-wrap gap-1">
@@ -214,7 +221,7 @@
                             </div>
                             <details class="planning-weekend" name="planning-extra">
                                 <summary>Eccezioni di orario</summary>
-                                <form method="post" class="d-flex flex-wrap gap-2 align-items-end mt-2">
+                                <form method="post" class="d-flex flex-wrap gap-2 align-items-end mt-2" action="{{ planning_action }}">
                                     {% if tab_session %}<input type="hidden" name="tab_session" value="{{ tab_session }}">{% endif %}
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                                     <input type="hidden" name="azione" value="eccezione_orario">
@@ -236,7 +243,7 @@
                                     <button class="btn btn-sm btn-primary" type="submit">Salva eccezione</button>
                                 </form>
                                 {% for day, start, end in eccezioni %}
-                                    <form method="post" class="d-flex align-items-center gap-2 mt-2">
+                                    <form method="post" class="d-flex align-items-center gap-2 mt-2" action="{{ planning_action }}">
                                         {% if tab_session %}<input type="hidden" name="tab_session" value="{{ tab_session }}">{% endif %}
                                         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                                         <input type="hidden" name="azione" value="eccezione_orario">

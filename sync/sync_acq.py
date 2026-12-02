@@ -543,7 +543,7 @@ def build_acq_articoli(df_articoli: pd.DataFrame) -> pd.DataFrame:
     df["MagUM"] = df["MagUM"].fillna("").astype(str).str.strip()
 
     df["LottoRiordino"] = df["LottoRiordino"].apply(_safe_float)
-    df["PuntoRiordino"] = df["PuntoRiordino"].apply(_safe_float)
+    df["PuntoRiordino"] = df["PuntoRiordino"].apply(lambda valore: _safe_float(valore, default=None))
     df["PianTempoApprovFisso"] = df["PianTempoApprovFisso"].apply(_safe_int)
 
     df["DataPrevistaApprovvigionamento"] = df["PianTempoApprovFisso"].apply(
@@ -642,7 +642,7 @@ def build_acq_articoli_lookup(
     df["TecniciCoeffUmDen"] = df["TecniciCoeffUmDen"].fillna("").astype(str).str.strip()
     df["TecniciCoeffUmNum"] = df["TecniciCoeffUmNum"].fillna("").astype(str).str.strip()
     df["LottoRiordino"] = df["LottoRiordino"].apply(_safe_float)
-    df["PuntoRiordino"] = df["PuntoRiordino"].apply(_safe_float)
+    df["PuntoRiordino"] = df["PuntoRiordino"].apply(lambda valore: _safe_float(valore, default=None))
     df["PianTempoApprovFisso"] = df["PianTempoApprovFisso"].apply(_safe_int)
 
     df["DataPrevistaApprovvigionamento"] = df["PianTempoApprovFisso"].apply(

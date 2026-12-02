@@ -1,0 +1,60 @@
+{% extends "base.j2" %}
+{% block title %}Stampa etichette di scorta{% endblock %}
+{% block content %}
+<div class="container py-4" style="max-width: 760px;">
+    <h1 class="h2">Stampa etichette di scorta</h1>
+    <p>Per ogni codice il PDF genera un’etichetta «Scorta» con codice, descrizione e quantità di scorta da anagrafica a sinistra e il QR code a destra.</p>
+    {% if errore %}
+        <div class="alert alert-danger" role="alert">{{ errore | e }}</div>
+    {% endif %}
+    <form method="post" action="{{ operator_url_for('main.stampa_etichette_scorta') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <label for="codici-scorta" class="form-label">Codici articolo</label>
+        <textarea id="codici-scorta" class="form-control" name="codici" rows="8"
+                  aria-describedby="codici-scorta-aiuto" required>{{ codici | e }}</textarea>
+        <div id="codici-scorta-aiuto" class="form-text">
+            Inserisci un articolo per riga. Usa il solo codice per scegliere la variante,
+            oppure inserisci <code>codice|variante|revisione</code> per indicarla direttamente.
+            La revisione è sempre quella corrente in anagrafica. Ogni foglio A4 contiene fino a otto etichette da 10 × 7 cm.
+        </div>
+        {% if richieste_scelta %}
+            <fieldset class="mt-4">
+                <legend class="h5">Variante articolo</legend>
+                {% for riferimento, (alternative, scelta) in richieste_scelta.items() %}
+                    <div class="mb-3">
+                        <label for="articolo-{{ loop.index }}" class="form-label">{{ riferimento | e }}</label>
+                        <select id="articolo-{{ loop.index }}" class="form-select"
+                                name="articolo_{{ riferimento | e }}" required>
+                            <option value="">Scegli la variante</option>
+                            {% for valore, variante in alternative.items() %}
+                                <option value="{{ valore | e }}"{% if valore == scelta %} selected{% endif %}>
+                                    {% if variante %}Variante {{ variante | e }}{% else %}Senza variante{% endif %}
+                                </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                {% endfor %}
+            </fieldset>
+        {% endif %}
+        {% if richieste_scorta %}
+            <fieldset class="mt-4">
+                <legend class="h5">Quantità di scorta da inserire</legend>
+                <p>Per questi articoli la scorta è pari a zero. Inserisci la quantità da stampare. Digita 0 per confermare il valore attuale.</p>
+                {% for qr, (unita, valore) in richieste_scorta.items() %}
+                    <div class="mb-3">
+                        <label for="scorta-quantita-{{ loop.index }}" class="form-label">
+                            {{ qr | e }}{% if unita %} ({{ unita | e }}){% endif %}
+                        </label>
+                        <input id="scorta-quantita-{{ loop.index }}" class="form-control"
+                               type="text" inputmode="decimal" maxlength="24"
+                               name="scorta_{{ qr | e }}" value="{{ valore | e }}">
+                    </div>
+                {% endfor %}
+            </fieldset>
+        {% endif %}
+        <button type="submit" class="btn btn-primary mt-3">
+            {% if richieste_scorta %}Scarica PDF{% else %}Continua{% endif %}
+        </button>
+    </form>
+</div>
+{% endblock %}

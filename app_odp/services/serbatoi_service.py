@@ -1106,6 +1106,36 @@ def documento(ddt):
     return doc
 
 
+def movimenti_ddt_precedenti(trace, docs):
+    lotti_materiale = {lotto.id for lotto in trace if lotto.tipo == "Materiale"}
+    return {
+        movimento.id for movimento in docs
+        if movimento.tipo in ("GASER", "RIENTRO")
+        and movimento.destinazione_id in lotti_materiale
+    }
+
+
+def correggi_ddt_precedente(lotto_id, movimento_id, ddt_precedente, ddt, utente):
+    nuovo_ddt = documento(ddt)
+    lotto = record(Lotto, lotto_id)
+    if lotto.tipo != "Materiale":
+        raise SerbatoiError("Selezionare un lotto di materiale.")
+    movimento_ddt = record(Movimento, movimento_id)
+    trace, docs = tracciabilita(lotto)
+    if movimento_ddt.id not in movimenti_ddt_precedenti(trace, docs):
+        raise SerbatoiError("Il movimento non è un invio o un rientro di questo lotto.")
+    if movimento_ddt.ddt != ddt_precedente:
+        raise SerbatoiError("Il DDT è stato modificato. Ricaricare la spedizione.")
+    if nuovo_ddt == movimento_ddt.ddt:
+        return False
+
+    data = _now_rome_dt().strftime("%d/%m/%Y %H:%M")
+    nota = f"DDT corretto da {movimento_ddt.ddt or '—'} a {nuovo_ddt} il {data} da {utente}."
+    movimento_ddt.note = " · ".join(filter(None, (movimento_ddt.note, nota)))
+    movimento_ddt.ddt = nuovo_ddt
+    return True
+
+
 def origine_completa(l, visited=None):
     visited = set() if visited is None else visited
     if l.id in visited:

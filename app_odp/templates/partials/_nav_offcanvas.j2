@@ -42,6 +42,13 @@
         <div class="container ms-2 ps-3 me-0"
              style="width: auto;height: auto;">
             {% set nav_policy = operator_policy if operator_policy else policy %}
+            {% if nav_policy and nav_policy.can('stampa_etichette_scorta') %}
+                <a href="{{ operator_url_for('main.stampa_etichette_scorta') }}"
+                   class="d-flex align-items-center gap-2 text-dark" style="font-size: 25px;">
+                    <i class="bi bi-tags" aria-hidden="true"></i>
+                    <span>Stampa etichette di scorta</span>
+                </a>
+            {% endif %}
             {% set is_serbatoi = request.endpoint in ['main.serbatoi_page', 'main.serbatoi_qualita', 'main.serbatoi_cqc', 'main.serbatoi_mercato_alluminio'] %}
             {% if nav_policy and nav_policy.has_direct_admin_role %}
                 <a href="{{ operator_url_for('main.home', vista='lct') }}" class="d-flex align-items-center gap-2 text-dark" style="font-size: 25px;">

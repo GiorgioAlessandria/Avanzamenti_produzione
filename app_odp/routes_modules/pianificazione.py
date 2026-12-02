@@ -218,14 +218,38 @@ def pianificazione_produzione():
     elif not codes:
         codes = {_norm_text(active_user().RepartoPrinc)} - {""}
 
-    departments = sorted(((code, labels.get(code, code)) for code in codes), key=lambda item: item[1].casefold())
-    reparto = request.args.get("reparto") or (departments[0][0] if departments else "")
-    if reparto and reparto not in codes:
+    requested_department = request.args.get("reparto", "")
+    if requested_department and requested_department not in codes:
         abort(403)
+
+    if request.method == "POST":
+        token = session.get("pianificazione_csrf")
+        if not token or not compare_digest(token.encode(), request.form.get("csrf_token", "").encode()):
+            abort(400, description="Ricarica la pagina prima di salvare.")
+        db.session.execute(text("BEGIN IMMEDIATE"))
+
+    orders_by_department = defaultdict(dict)
+    if codes:
+        for ordine in policy.filter_input_odp(_base_odp_query()).all():
+            if _dashboard_is_chiusa(ordine):
+                continue
+            code = _dashboard_reparto_attivo(ordine)
+            if code in codes:
+                orders_by_department[code][ordine.IdDocumento, ordine.IdRiga] = ordine
+    departments = sorted(
+        ((code, labels.get(code, code)) for code in orders_by_department),
+        key=lambda item: item[1].casefold(),
+    )
+    department_available = requested_department in orders_by_department
+    if requested_department and not department_available and request.method == "POST":
+        abort(409, description="Il reparto non ha più ordini aperti. Ricarica il calendario.")
+    reparto = requested_department if department_available else (departments[0][0] if departments else "")
 
     operators = _gestiti(policy, reparto) if reparto else {}
     selected_operator = request.args.get("operatore", type=int)
-    if request.args.get("operatore") and selected_operator not in operators:
+    if requested_department and not department_available:
+        selected_operator = None
+    elif request.args.get("operatore") and selected_operator not in operators:
         abort(403)
     operator_id = selected_operator or next(iter(operators), None)
 
@@ -250,10 +274,6 @@ def pianificazione_produzione():
     if request.method == "POST":
         if operator_id is None:
             abort(403)
-        token = session.get("pianificazione_csrf")
-        if not token or not compare_digest(token.encode(), request.form.get("csrf_token", "").encode()):
-            abort(400, description="Ricarica la pagina prima di salvare.")
-        db.session.execute(text("BEGIN IMMEDIATE"))
         if request.form.get("azione") == "eccezione_orario":
             return redirect_to_week(_salva_eccezione(operator_id))
 
@@ -276,10 +296,8 @@ def pianificazione_produzione():
                 .with_entities(InputOdp.IdDocumento, InputOdp.IdRiga)
             }
         orders = {
-            (ordine.IdDocumento, ordine.IdRiga): ordine
-            for ordine in policy.filter_input_odp(_base_odp_query()).all()
-            if not _dashboard_is_chiusa(ordine) and _dashboard_reparto_attivo(ordine) == reparto
-            and (accessible is None or (ordine.IdDocumento, ordine.IdRiga) in accessible)
+            key: ordine for key, ordine in orders_by_department[reparto].items()
+            if accessible is None or key in accessible
         }
         groups = OdpWorkGroup.query.filter(OdpWorkGroup.Status.in_((GROUP_STATUS_ATTIVO, GROUP_STATUS_SOSPESO))).all()
         for group in groups:
@@ -454,6 +472,10 @@ def pianificazione_produzione():
         for day, segmento in _segmenti(row, monday, sunday, eccezioni, chiusure):
             segmenti[day].append(segmento)
 
+    assegnazioni_visibili = {id(row): row for rows in calendar.values() for row in rows}
+    for rows in segmenti.values():
+        assegnazioni_visibili.update((id(segmento["row"]), segmento["row"]) for segmento in rows)
+
     for rows in calendar.values():
         rows.sort(key=lambda row: row["riferimento"])
     backlog.sort(key=lambda row: (row["scadenza"] or date.max, row["riferimento"]))
@@ -476,11 +498,9 @@ def pianificazione_produzione():
         ],
         days=giorni,
         backlog=backlog,
+        ordini_assegnati=sum(len(row["dettagli"]) for row in assegnazioni_visibili.values()),
         zero_count=sum(row["zero_count"] for row in backlog)
-        + sum(row["zero_count"] for rows in calendar.values() for row in rows)
-        + sum(row["zero_count"] for row in {
-            id(segmento["row"]): segmento["row"] for rows in segmenti.values() for segmento in rows
-        }.values()),
+        + sum(row["zero_count"] for row in assegnazioni_visibili.values()),
         operators=operators,
         operator_filter=operator_id,
         departments=departments,

@@ -472,10 +472,13 @@ def _acq_revision_rank(value) -> tuple[int, str]:
     return (0, rev)
 
 
-def _latest_acq_lookup_by_codart_variante() -> dict[tuple[str, str], AcqArticoliLookup]:
+def _latest_acq_lookup_by_codart_variante(codici=None) -> dict[tuple[str, str], AcqArticoliLookup]:
     out = {}
+    query = AcqArticoliLookup.query
+    if codici is not None:
+        query = query.filter(AcqArticoliLookup.CodArt.in_(codici))
 
-    for item in AcqArticoliLookup.query.all():
+    for item in query.all():
         cod_art = _norm_text(item.CodArt)
         variante_art = _normalize_variante_art(getattr(item, "VarianteArt", ""))
         if not cod_art:
@@ -490,6 +493,10 @@ def _latest_acq_lookup_by_codart_variante() -> dict[tuple[str, str], AcqArticoli
             out[key] = item
 
     return out
+
+
+def _scorta_materiale_in_ordine(articolo, lookup) -> float:
+    return float(getattr(lookup, "PuntoRiordino", None) or getattr(articolo, "PuntoRiordino", None) or 0)
 
 
 def _build_acquisti_materiale_rows() -> list[dict]:
@@ -664,11 +671,7 @@ def _build_acquisti_materiale_rows() -> list[dict]:
             or (getattr(articolo, "LottoRiordino", 0) if articolo else 0)
             or 0
         )
-        row["PuntoRiordino"] = float(
-            (getattr(lookup, "PuntoRiordino", None) if lookup else None)
-            or (getattr(articolo, "PuntoRiordino", 0) if articolo else 0)
-            or 0
-        )
+        row["PuntoRiordino"] = _scorta_materiale_in_ordine(articolo, lookup)
         row["PianTempoApprovFisso"] = int(
             (getattr(lookup, "PianTempoApprovFisso", None) if lookup else None)
             or (getattr(articolo, "PianTempoApprovFisso", 0) if articolo else 0)
