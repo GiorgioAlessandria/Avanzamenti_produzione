@@ -413,6 +413,13 @@ def sposta(lotto, q, stato, ubicazione, utente, tipo, *, cliente_id=None, ddt=""
     return dest
 
 
+def valida_codice_cliente(value):
+    codice = _norm_text(value)
+    if len(codice) > 120:
+        raise SerbatoiError("Codice cliente: massimo 120 caratteri.")
+    return codice
+
+
 def configura_articolo(data):
     oss = testo(data.get("codice_oss"), "Codice ossidato").upper()
     lav = testo(data.get("codice_lav"), "Codice lavorato").upper()
@@ -425,6 +432,7 @@ def configura_articolo(data):
         raw = _norm_text(data.get(name))
         fasi.append(str(intero(raw, "Fase")) if raw else None)
     a = Articolo(codice_oss=oss, codice_lav=lav,
+                 codice_cliente=valida_codice_cliente(data.get("codice_cliente")),
                  codice_spezzone=testo(data.get("codice_spezzone"), "Codice spezzone").upper(),
                  descrizione=testo(data.get("descrizione"), "Descrizione", 300),
                  fase_inizio=fasi[0], fase_fine=fasi[1])

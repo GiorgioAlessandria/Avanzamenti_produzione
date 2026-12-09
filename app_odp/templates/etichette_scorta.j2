@@ -3,19 +3,25 @@
 {% block content %}
 <div class="container py-4" style="max-width: 760px;">
     <h1 class="h2">Stampa etichette di scorta</h1>
-    <p>Per ogni codice il PDF genera un’etichetta «Scorta» con codice, descrizione e quantità di scorta da anagrafica a sinistra e il QR code a destra.</p>
     {% if errore %}
         <div class="alert alert-danger" role="alert">{{ errore | e }}</div>
     {% endif %}
     <form method="post" action="{{ operator_url_for('main.stampa_etichette_scorta') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <div class="mb-3">
+            <label for="formato-etichette-scorta" class="form-label">Formato del lotto di stampa</label>
+            <select id="formato-etichette-scorta" name="formato" class="form-select">
+                <option value="100x70"{% if formato == "100x70" %} selected{% endif %}>100 × 70 mm con quantità di scorta (8 per A4)</option>
+                <option value="90x20"{% if formato == "90x20" %} selected{% endif %}>90 × 20 mm con codice, descrizione e QR (28 per A4)</option>
+            </select>
+        </div>
         <label for="codici-scorta" class="form-label">Codici articolo</label>
         <textarea id="codici-scorta" class="form-control" name="codici" rows="8"
                   aria-describedby="codici-scorta-aiuto" required>{{ codici | e }}</textarea>
         <div id="codici-scorta-aiuto" class="form-text">
             Inserisci un articolo per riga. Usa il solo codice per scegliere la variante,
             oppure inserisci <code>codice|variante|revisione</code> per indicarla direttamente.
-            La revisione è sempre quella corrente in anagrafica. Ogni foglio A4 contiene fino a otto etichette da 10 × 7 cm.
+            La revisione è quella corrente in anagrafica.
         </div>
         {% if richieste_scelta %}
             <fieldset class="mt-4">

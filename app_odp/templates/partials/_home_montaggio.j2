@@ -3819,42 +3819,7 @@
                 || row.modalita_lotti === "m";
         }
 
-        function validateGroupSingleTotalQuantity(row) {
-            if (isGroupRowMachine(row)) {
-                return true;
-            }
-
-            const key = orderKey(row);
-            const label = row.ordine || row.cod_art || key;
-            const qOk = parseIntQty(getGroupRowValue(key, "quantita_conforme"));
-            const qKo = parseIntQty(getGroupRowValue(key, "quantita_non_conforme"));
-            if (!Number.isFinite(qOk) || qOk < 0) {
-                showGroupCloseFeedback(`La quantita OK dell'ordine ${label} deve essere un numero intero positivo.`);
-                return false;
-            }
-            if (!Number.isFinite(qKo) || qKo < 0) {
-                showGroupCloseFeedback(`La quantita KO dell'ordine ${label} deve essere un numero intero positivo.`);
-                return false;
-            }
-
-            const qTot = parseSystemQty(row.quantita);
-            if ((qOk + qKo) <= 0) {
-                showGroupCloseFeedback(`Inserire almeno una quantita OK o KO per l'ordine ${label}.`);
-                return false;
-            }
-            if (Number.isFinite(qTot) && !sameQty(qOk + qKo, qTot)) {
-                showGroupCloseFeedback(`Per chiudere solo l'ordine ${label}, la somma OK + KO deve essere uguale alla quantita dell'ordine.`);
-                return false;
-            }
-
-            const okInput = groupOrderEl(key)?.querySelector("[data-field='quantita_conforme']");
-            const koInput = groupOrderEl(key)?.querySelector("[data-field='quantita_non_conforme']");
-            if (okInput) okInput.value = String(qOk);
-            if (koInput) koInput.value = String(qKo);
-            return true;
-        }
-
-        function buildGroupClosePayloadForRow(row, {singleClose = false} = {}) {
+        function buildGroupClosePayloadForRow(row) {
             const key = orderKey(row);
             const isMacchina = isGroupRowMachine(row);
             const qConf = isMacchina ? "" : String(parseIntQty(getGroupRowValue(key, "quantita_conforme")));
@@ -3868,7 +3833,7 @@
                 modalita_lotti: row.modalita_lotti || (isMacchina ? "m" : "sl"),
                 quantita_conforme: qConf,
                 quantita_non_conforme: qKo,
-                chiusura_parziale: singleClose ? false : (!isMacchina && getGroupRowChecked(key, "chiusura_parziale")),
+                chiusura_parziale: !isMacchina && getGroupRowChecked(key, "chiusura_parziale"),
                 data_registrazione: getGroupRowValue(key, "data_registrazione"),
                 tempo_avanzamento_minuti: getGroupRowValue(key, "tempo_avanzamento_minuti"),
                 tempo_ciclo_minuti: groupOrderEl(key)?.querySelector('[data-field="tempo_ciclo_minuti"]')?.valueAsNumber,
@@ -3876,14 +3841,11 @@
             };
         }
 
-        function validateGroupQuantities(rows) {
+        function validateGroupQuantities(rows, {singleMember = false} = {}) {
             for (const row of rows) {
                 const key = orderKey(row);
                 if (groupOrderEl(key)?.querySelector('[data-field="tempo_ciclo_minuti"]')?.reportValidity() === false) return false;
-                const isMacchina = row.is_macchina === true
-                    || row.gestione_matricola === true
-                    || row.modalita_lotti === "m";
-                if (isMacchina) continue;
+                if (isGroupRowMachine(row)) continue;
 
                 const label = row.ordine || row.cod_art || key;
                 const qOk = parseIntQty(getGroupRowValue(key, "quantita_conforme"));
@@ -3902,13 +3864,18 @@
                     return false;
                 }
 
-                if (document.getElementById("modalWorkgroupClose").dataset.enhancedWorkgroup === "1") {
-                    const residual = parseSystemQty(row.quantita);
-                    const partial = getGroupRowChecked(key, "chiusura_parziale");
-                    if (Number.isFinite(residual) && (partial ? qOk + qKo >= residual : !sameQty(qOk + qKo, residual))) {
-                        showGroupCloseFeedback(`${label}: la somma conforme + non conforme deve essere ${partial ? "minore del" : "uguale al"} residuo (${residual}).`);
-                        return false;
-                    }
+                const residual = parseSystemQty(row.quantita);
+                const partial = getGroupRowChecked(key, "chiusura_parziale");
+                const worked = qOk + qKo;
+                if (partial && Number.isFinite(residual) && worked >= residual) {
+                    showGroupCloseFeedback(`${label}: per la chiusura parziale la somma conforme + non conforme deve essere minore del residuo (${residual}).`);
+                    return false;
+                }
+
+                const enhanced = document.getElementById("modalWorkgroupClose").dataset.enhancedWorkgroup === "1";
+                if (!partial && (enhanced || singleMember) && Number.isFinite(residual) && worked > residual && !sameQty(worked, residual)) {
+                    showGroupCloseFeedback(`${label}: la somma conforme + non conforme non può superare il residuo (${residual}).`);
+                    return false;
                 }
 
                 groupOrderEl(key).querySelector('[data-field="quantita_conforme"]').value = String(qOk);
@@ -3960,7 +3927,7 @@
                             <input class="form-check-input"
                                    type="checkbox"
                                    data-field="chiusura_parziale">
-                            <label class="form-check-label">Parziale</label>
+                            <label class="form-check-label">Chiusura parziale</label>
                         </div>
                     </div>
                 </div>`;
@@ -4179,13 +4146,15 @@
             }
 
             showGroupCloseFeedback("");
-            if (groupOrderEl(rowKey)?.querySelector('[data-field="tempo_ciclo_minuti"]')?.reportValidity() === false) return;
-            if (!validateGroupSingleTotalQuantity(row)) return;
+            if (!validateGroupQuantities([row], {singleMember: true})) return;
             if (row.richiede_lotti === true && !collectGroupLotti(row)) return;
             const enhanced = document.getElementById("modalWorkgroupClose").dataset.enhancedWorkgroup === "1";
             if (enhanced && !window.AvpWorkgroups.validateStop()) return;
             const consequence = enhanced ? window.AvpWorkgroups.singleOutcome(workgroupCloseState.detail, row) : "";
-            if (!confirm(`Chiudere solo questo ordine del gruppo?\n${consequence}`)) return;
+            const action = getGroupRowChecked(rowKey, "chiusura_parziale")
+                ? "Registrare la quantità lavorata e sospendere il residuo di questo ordine?"
+                : "Chiudere solo questo ordine del gruppo?";
+            if (!confirm(`${action}\n${consequence}`)) return;
 
             if (!window.AvpWorkgroups.beginClose()) return;
             const oldText = button?.textContent || "";
@@ -4207,7 +4176,7 @@
                         group_uid: workgroupCloseState.groupUid,
                         tempo_non_funzionamento_minuti: window.AvpWorkgroups.stopMinutes(),
                         note: groupNote,
-                        order: buildGroupClosePayloadForRow(row, {singleClose: true})
+                        order: buildGroupClosePayloadForRow(row)
                     })
                 });
 
@@ -4272,10 +4241,6 @@
                 return;
             }
             const subset = rows.length < workgroupCloseState.detail.length;
-            if (subset && rows.some(row => getGroupRowChecked(orderKey(row), "chiusura_parziale"))) {
-                showGroupCloseFeedback("Per consuntivare quantità parziali, seleziona tutti gli ordini del gruppo.");
-                return;
-            }
             if (!validateGroupQuantities(rows)) {
                 return;
             }
@@ -4288,12 +4253,6 @@
 
             const groupNote = document.getElementById("modal-workgroup-close-note")?.value?.trim() || "";
             const orders = rows.map(row => buildGroupClosePayloadForRow(row));
-
-            const partialFlags = orders.map(row => row.chiusura_parziale === true);
-            if (partialFlags.some(Boolean) && !partialFlags.every(Boolean)) {
-                showGroupCloseFeedback("La chiusura parziale del gruppo deve riguardare tutti gli ordini.");
-                return;
-            }
 
             if (!window.AvpWorkgroups.beginClose()) return;
             try {

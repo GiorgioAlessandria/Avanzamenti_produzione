@@ -387,6 +387,7 @@ def _ensure_serbatoi_schema() -> None:
         if "residuo_barra_mm" not in columns:
             connection.exec_driver_sql("ALTER TABLE serbatoi_lotti ADD COLUMN residuo_barra_mm INTEGER")
         for table, column, definition in (
+            ("serbatoi_articoli", "codice_cliente", "VARCHAR(120) NOT NULL DEFAULT ''"),
             ("serbatoi_clienti_ordini", "archiviato", "BOOLEAN NOT NULL DEFAULT 0"),
             ("serbatoi_produzioni", "avviso_sgancio", "TEXT NOT NULL DEFAULT ''"),
         ):

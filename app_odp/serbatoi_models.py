@@ -29,6 +29,7 @@ class SerbatoiArticolo(db.Model):
     __tablename__ = "serbatoi_articoli"
     id = db.Column(db.Integer, primary_key=True)
     codice_oss = db.Column(db.String(120), nullable=False, unique=True)
+    codice_cliente = db.Column(db.String(120), nullable=False, default="", server_default="")
     codice_lav = db.Column(db.String(120), nullable=False, unique=True)
     codice_spezzone = db.Column(db.String(120), nullable=False)
     descrizione = db.Column(db.String(300), nullable=False)

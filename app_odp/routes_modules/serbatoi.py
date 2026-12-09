@@ -389,12 +389,14 @@ def serbatoi_cqc(cliente_id):
     if stampa and not active_policy().can("all_serbatoi"):
         abort(403)
     cliente = db.get_or_404(s.Cliente, cliente_id)
+    articolo = s.record(s.Articolo, cliente.articolo_id)
     try:
+        if not (articolo.codice_cliente or "").strip():
+            raise s.SerbatoiError("Configurare il codice cliente dell'articolo nei Parametri serbatoi prima di generare il CQC.")
         fresature, rientri = cq.dati_cqc(cliente)
     except s.SerbatoiError as exc:
         flash(str(exc), "warning")
         return redirect(_url(tab="cqc") if stampa else _url(tab="clienti", id=cliente.id))
-    articolo = s.record(s.Articolo, cliente.articolo_id)
     lotti = []
     for r in rientri:
         lotto = s.record(s.Lotto, r.lotto_id)
@@ -943,7 +945,7 @@ def serbatoi_azione():
     production_actions = {"sync", "avanza", "assegna_odp", "assegna_magazzino", "libera_impegno",
                           "libera_materiale", "consuma", "libera_lotto_spezzoni", "riconcilia", "riconcilia_cliente",
                           "correggi_ddt_precedente"}
-    all_actions = {"articolo", "catalogo_precedente", "attivo", "fasi", "parametri", "tempistiche",
+    all_actions = {"articolo", "codice_cliente", "catalogo_precedente", "attivo", "fasi", "parametri", "tempistiche",
                    "esaurisci_barre",
                    "barre", "ricevi", "taglia", "collega_barre_erp", "conferma_barre_manuali",
                    "prezzo_barre", "riferimento_prezzo_barre", "ddt_spezzone", "consuma_da_spezzoni"}
@@ -981,6 +983,9 @@ def serbatoi_azione():
                 s.salva_tempistiche(data, user)
             elif action == "articolo":
                 s.configura_articolo(data)
+            elif action == "codice_cliente":
+                a = s.record(s.Articolo, data.get("articolo_id"))
+                a.codice_cliente = s.valida_codice_cliente(data.get("codice_cliente"))
             elif action == "catalogo_precedente":
                 path = Path(__file__).resolve().parents[1] / "data" / "serbatoi_catalogo.json"
                 for row in json.loads(path.read_text(encoding="utf-8")):

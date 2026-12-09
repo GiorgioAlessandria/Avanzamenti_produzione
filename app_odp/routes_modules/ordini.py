@@ -2,6 +2,7 @@
 
 from datetime import datetime
 import json
+import re
 
 from flask import current_app, jsonify, request, url_for
 from sqlalchemy import update
@@ -186,15 +187,14 @@ def _parse_tempo_avanzamento_override(
 
 
 def _tempo_chiusura_mascherato_ore(raw_minuti, quantita: Decimal) -> str:
-    errore = "Il tempo ciclo dell'ordine mascherato deve essere in minuti interi maggiori di zero."
-    try:
-        minuti = _parse_minuti_non_funzionamento(raw_minuti, "Tempo ciclo")
-    except ValueError as exc:
-        raise ValueError(errore) from exc
+    errore = "Il tempo ciclo dell'ordine mascherato deve essere maggiore di zero e avere al massimo due decimali."
+    valore = _norm_text(raw_minuti)
+    if not re.fullmatch(r"[0-9]+(?:[.,][0-9]{1,2})?", valore):
+        raise ValueError(errore)
+    minuti = _parse_qty_decimal(valore)
     if minuti <= 0:
         raise ValueError(errore)
-    totale_minuti = (minuti * quantita).to_integral_value(rounding=ROUND_HALF_UP)
-    return _seconds_to_tempo_text(totale_minuti * 60, precision=4)
+    return _seconds_to_tempo_text(minuti * quantita * 60, precision=4)
 
 
 def _check_group_member_minimum_time(group_uid, id_documento, id_riga, data, policy):
@@ -670,7 +670,7 @@ def api_chiudi_membro_gruppo(group_uid=None):
     return _chiudi_membro_gruppo(group_uid, data, active_policy())
 
 
-def _chiudi_membro_gruppo(group_uid, data, policy, *, allow_partial=False):
+def _chiudi_membro_gruppo(group_uid, data, policy):
     time_exports = []
     order_payload = data.get("order") or data.get("ordine") or data
     if not isinstance(order_payload, dict):
@@ -705,9 +705,7 @@ def _chiudi_membro_gruppo(group_uid, data, policy, *, allow_partial=False):
         member_payload["id_documento"] = member.IdDocumento
         member_payload["id_riga"] = member.IdRiga
         member_payload["note"] = _norm_text(member_payload.get("note") or data.get("note") or "")
-        member_payload["chiusura_parziale"] = (
-            allow_partial and _parse_bool_flag(member_payload.get("chiusura_parziale"))
-        )
+        member_payload["chiusura_parziale"] = _parse_bool_flag(member_payload.get("chiusura_parziale"))
         member_payload["tempo_non_funzionamento_minuti"] = 0
         group_close_context = {
             "group_uid": group_uid,
@@ -746,6 +744,7 @@ def _chiudi_membro_gruppo(group_uid, data, policy, *, allow_partial=False):
                 skip_min_active_time=True,
                 group_close_context=group_close_context,
                 consenti_sovrapproduzione=True,
+                consenti_sottoproduzione=True,
             )
             export_suffix = (
                 "montaggio_sl"
@@ -765,9 +764,6 @@ def _chiudi_membro_gruppo(group_uid, data, policy, *, allow_partial=False):
             or _norm_text(result_payload.get("stato_ordine")).lower()
             == "in sospeso"
         )
-        if is_partial_member_closure and not allow_partial:
-            raise ValueError("La chiusura del singolo ordine deve essere totale.")
-
         member_quantities = dict(
             q_ok=(
                 member_payload.get("quantita_conforme")
@@ -930,17 +926,10 @@ def api_chiudi_gruppo_ordini(group_uid=None):
             key: _norm_text(getattr(ordine, "GestioneMatricola", "")).lower() == "si"
             for key, ordine in member_orders.items()
         }
-        partial_flags = [
-            _parse_bool_flag(payload_by_key[member_payload_key(member)].get("chiusura_parziale"))
-            for member in members
-        ]
-        if subset and any(partial_flags):
-            raise ValueError("Per consuntivare quantità parziali, seleziona tutti gli ordini del gruppo.")
-        if any(partial_flags) and not all(partial_flags):
-            raise ValueError(
-                "La chiusura parziale del gruppo deve riguardare tutti gli ordini."
-            )
-        if any(partial_flags) and any(is_machine_by_key.values()):
+        if any(
+            is_machine and _parse_bool_flag(payload_by_key[key].get("chiusura_parziale"))
+            for key, is_machine in is_machine_by_key.items()
+        ):
             raise ValueError("La chiusura parziale non è prevista per ordini macchina.")
 
         if subset:
@@ -961,6 +950,8 @@ def api_chiudi_gruppo_ordini(group_uid=None):
 
         merged_fragments = {}
         closure_results = []
+        partial_orders = []
+        completed_members = []
 
         for member in members:
             key = member_payload_key(member)
@@ -1012,6 +1003,7 @@ def api_chiudi_gruppo_ordini(group_uid=None):
                     skip_min_active_time=True,
                     group_close_context=group_close_context,
                     consenti_sovrapproduzione=True,
+                    consenti_sottoproduzione=True,
                 )
                 export_suffix = (
                     "montaggio_sl"
@@ -1046,15 +1038,16 @@ def api_chiudi_gruppo_ordini(group_uid=None):
             )
 
             if is_partial_member_closure:
-                if subset:
-                    raise ValueError("Gli ordini selezionati devono completare la fase corrente.")
                 mark_group_member_partial_closed(
                     member,
                     q_ok=member_q_ok,
                     q_nok=member_q_nok,
                     note=member_note,
+                    keep_in_group=not subset,
                 )
+                partial_orders.append(ordine_member)
             else:
+                completed_members.append(member)
                 mark_group_member_closed(
                     member,
                     q_ok=member_q_ok,
@@ -1064,24 +1057,25 @@ def api_chiudi_gruppo_ordini(group_uid=None):
 
             closure_results.append(result_payload)
 
-        if subset:
+        if subset or (partial_orders and completed_members):
+            candidates = members if subset else completed_members
             lct_member = next((
-                member for member in members
+                member for member in candidates
                 if member.Fase in ("1", "2") and uses_lct_home(
                     policy, _home_reparto_config_for_ordine(member_orders[member_payload_key(member)]),
                 )
             ), None)
-            finalize_group_after_single_member_closure(group, lct_member or members[0], lct=lct_member is not None)
-            residual_tabs = {}
-            for member in missing:
-                ordine = _order_for_member(member)
-                if ordine is not None:
-                    residual_tabs[_tab_from_ordine(ordine)] = ordine
-            for ordine in residual_tabs.values():
-                _, fragments = _fragments_for_ordine_tab(policy, ordine)
-                merged_fragments.update(fragments)
+            finalize_group_after_single_member_closure(
+                group, lct_member or candidates[0], lct=lct_member is not None,
+            )
         else:
             finalize_group_after_member_closures(group)
+
+        residual_orders = partial_orders + [_order_for_member(member) for member in missing]
+        residual_tabs = {_tab_from_ordine(ordine): ordine for ordine in residual_orders if ordine is not None}
+        for ordine in residual_tabs.values():
+            _, fragments = _fragments_for_ordine_tab(policy, ordine)
+            merged_fragments.update(fragments)
 
         group_outbox_exports = []
         for result_row in closure_results:
@@ -2279,6 +2273,7 @@ def _chiudi_ordine_da_payload(
     skip_min_active_time: bool = False,
     group_close_context: dict | None = None,
     consenti_sovrapproduzione: bool = False,
+    consenti_sottoproduzione: bool = False,
 ):
     id_documento = _norm_text(data.get("id_documento"))
     id_riga = _norm_text(data.get("id_riga"))
@@ -2412,7 +2407,8 @@ def _chiudi_ordine_da_payload(
     elif data.get("cq_fresatura") is not None:
         raise s.SerbatoiError("Fase o piano CQ modificati. Riaprire la conferma dell’ordine.")
     if export_serbatoi and not chiusura_parziale and (
-        q_lavorata < q_tot or (q_lavorata > q_tot and not consenti_sovrapproduzione)
+        (q_lavorata < q_tot and not consenti_sottoproduzione)
+        or (q_lavorata > q_tot and not consenti_sovrapproduzione)
     ):
         return jsonify({
             "ok": False,
@@ -2789,6 +2785,11 @@ def _chiudi_ordine_da_payload(
         closed_by=_current_username(),
         closed_at=now_iso,
         consenti_sovrapproduzione=consenti_sovrapproduzione,
+        quantita_non_lavorata=(
+            max(Decimal(0), qty_residua)
+            if export_serbatoi and consenti_sottoproduzione and not chiusura_parziale
+            else Decimal(0)
+        ),
     )
     if piano_cq:
         cq.registra_fresatura(ordine, operation_group_id, piano_cq, esiti_cq, q_ok, q_nok, _current_username())
@@ -2954,7 +2955,7 @@ def api_chiudi_ordine():
     if group is None:
         active_group = get_active_group_for_order(id_documento, id_riga)
         if active_group is not None and uses_group_interval_export(active_group):
-            return _chiudi_membro_gruppo(active_group.GroupUid, data, policy, allow_partial=True)
+            return _chiudi_membro_gruppo(active_group.GroupUid, data, policy)
         return _chiudi_ordine_da_payload(data, policy=policy, commit=True)
     if ordine.StatoOrdine != "Attivo":
         return jsonify({"ok": False, "error": "Riprendere l'ordine prima di chiuderlo."}), 409
@@ -2990,6 +2991,7 @@ def api_chiudi_ordine():
                 **avp,
             },
             consenti_sovrapproduzione=True,
+            consenti_sottoproduzione=True,
         )
         if _response_status_code(result) >= 400:
             db.session.rollback()
@@ -3536,7 +3538,7 @@ def api_chiudi_ordine_montaggio_macchina():
     if id_documento and id_riga:
         group = get_active_group_for_order(id_documento, id_riga)
         if group is not None and uses_group_interval_export(group):
-            return _chiudi_membro_gruppo(group.GroupUid, data, active_policy(), allow_partial=True)
+            return _chiudi_membro_gruppo(group.GroupUid, data, active_policy())
     return _chiudi_ordine_montaggio_macchina_da_payload(data, commit=True)
 
 

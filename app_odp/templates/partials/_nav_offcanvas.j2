@@ -580,6 +580,18 @@
                 {% endif %}
             {% endif %}
 
+            {% if nav_policy and nav_policy.can('report_settimanale_view_tot') and not config.get('PRODUCTION_SANDBOX') %}
+                {% if request.endpoint == 'main.report_tempi_produzione_page' %}
+                    {{ torna_produzione() }}
+                {% else %}
+                    <div class="row d-flex w-100 justify-content-start align-items-center ms-0 me-0 mb-0">
+                        <a href="{{ operator_url_for('main.report_tempi_produzione_page') }}"
+                           class="text-start ps-0 text-decoration-underline"
+                           style="color: rgb(33, 37, 41);font-size: 25px;">Report tempi di produzione</a>
+                    </div>
+                {% endif %}
+            {% endif %}
+
             {% if nav_policy and nav_policy.can('storico_ordini') %}
                 {% if is_storico_ordini %}
                     {{ torna_produzione() }}

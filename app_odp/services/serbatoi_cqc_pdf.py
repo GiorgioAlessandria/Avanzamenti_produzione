@@ -11,6 +11,9 @@ from reportlab.platypus import Image, KeepInFrame, LongTable, Paragraph, SimpleD
 
 
 def build_cqc_pdf(cliente, articolo, fresature, rientri):
+    codice_cliente = str(getattr(articolo, "codice_cliente", "") or "").strip()
+    if not codice_cliente:
+        raise ValueError("Configurare il codice cliente dell'articolo nei Parametri serbatoi prima di generare il CQC.")
     stream = BytesIO()
     pdf = SimpleDocTemplate(stream, pagesize=A4, leftMargin=8 * mm, rightMargin=8 * mm,
                             topMargin=9 * mm, bottomMargin=10 * mm, title="CQC", author="Bernardi s.r.l.")
@@ -40,7 +43,7 @@ def build_cqc_pdf(cliente, articolo, fresature, rientri):
         intestazione,
         testo("CQC - Certificato di controllo qualità", "Title"),
         testo(f"Cliente {cliente.cliente} | Ordine {cliente.riferimento} | Riga {cliente.id_riga}", "Heading3"),
-        testo(f"Articolo cliente {articolo.codice_oss} - {articolo.descrizione}"),
+        testo(f"Articolo cliente {codice_cliente} - {articolo.descrizione}"),
         testo(f"Quantità ordine cliente: {cliente.quantita} pz"),
         Spacer(1, 2 * mm),
     ]

@@ -38,10 +38,12 @@ def _add_input_odp_closure_log(
     closed_by: str,
     closed_at: str,
     consenti_sovrapproduzione: bool = False,
+    quantita_non_lavorata: Decimal = Decimal(0),
 ):
     evento_lct(ordine, tipo="CHIUSURA", operazione=operation_group_id,
                fase=_norm_text(fase_consuntivata), utente=closed_by, q_ok=q_ok, q_nok=q_nok,
-               finale=not chiusura_parziale, consenti_sovrapproduzione=consenti_sovrapproduzione)
+               finale=not chiusura_parziale, consenti_sovrapproduzione=consenti_sovrapproduzione,
+               quantita_non_lavorata=quantita_non_lavorata)
     db.session.add(
         InputOdpLog(
             OperationGroupId=operation_group_id,

@@ -12,9 +12,9 @@
         if (row.ruolo !== "MASKED") return "";
         const minutes = Number(row.tempo_ciclo_teorico_minuti);
         return `<div class="mt-2"><label class="form-label">Tempo ciclo (min/pezzo)
-            <input class="form-control form-control-sm" type="number" inputmode="numeric"
-                   data-field="tempo_ciclo_minuti" min="1" step="1" required
-                   value="${Number.isInteger(minutes) && minutes > 0 ? minutes : ""}">
+            <input class="form-control form-control-sm" type="number" inputmode="decimal"
+                   data-field="tempo_ciclo_minuti" min="0.01" step="0.01" required
+                   value="${Number.isFinite(minutes) && minutes > 0 ? minutes.toFixed(2) : ""}">
         </label></div>`;
     }
     function singleOutcome(rows, target) {
@@ -54,13 +54,14 @@
         modal.classList.add("wg-modal");
         modal.setAttribute("aria-labelledby", "modal-workgroup-close-title");
         const body = document.getElementById("modal-workgroup-close-body");
-        const partialAllowed = rows.length > 0 && rows.every(row => !machine(row));
+        const partialAllowed = rows.some(row => !machine(row));
         body.insertAdjacentHTML("afterbegin", `<div class="wg-close-summary mb-3">
             ${enhanced ? `<div class="row g-3">
                 <div class="col-md-8"><label class="form-label fw-semibold" for="wg-close-mode">Modalità di avanzamento</label>
                     <select class="form-select" id="wg-close-mode">
                         <option value="total">Termina gli ordini selezionati</option>
-                        ${partialAllowed ? '<option value="partial">Registra quantità parziali e sospendi il gruppo</option>' : ""}
+                        ${partialAllowed && rows.every(row => !machine(row)) ? '<option value="partial">Registra quantità parziali e sospendi il gruppo</option>' : ""}
+                        ${partialAllowed ? '<option value="individual">Scegli per ordine</option>' : ""}
                     </select>
                 </div>
                 <div class="col-md-4"><label class="form-label fw-semibold" for="wg-close-stop">Fermo del gruppo (min)</label>
@@ -82,9 +83,6 @@
             const card = body.querySelector(`div[data-order-key="${CSS.escape(key(row))}"]`);
             if (!card) return;
             card.classList.add("wg-close-order");
-            if (enhanced) {
-                card.querySelector('[data-field="chiusura_parziale"]')?.closest(".form-check")?.setAttribute("hidden", "");
-            }
             card.insertAdjacentHTML("afterbegin", `<div class="form-check mb-2">
                 <input type="checkbox" class="form-check-input" id="wg-close-order-${index}" data-close-selected checked>
                 <label class="form-check-label" for="wg-close-order-${index}">
@@ -107,11 +105,16 @@
         });
         const update = () => {
             const partial = select?.value === "partial";
+            const individual = !enhanced || select?.value === "individual";
             for (const {checkbox, fields, partialInput, single} of cards) {
                 if (partial) checkbox.checked = true;
                 checkbox.disabled = partial;
                 fields.hidden = fields.disabled = !checkbox.checked;
-                if (partialInput && enhanced) partialInput.checked = partial;
+                if (partialInput) {
+                    const control = partialInput.closest(".form-check");
+                    if (control) control.hidden = !individual;
+                    if (!individual) partialInput.checked = partial;
+                }
                 if (single) single.disabled = partial;
             }
             const selected = selectedRows(rows);
@@ -119,17 +122,22 @@
             selectAll.indeterminate = selected.length > 0 && selected.length < rows.length;
             selectAll.disabled = partial || !rows.length;
             confirm.disabled = !selected.length;
-            confirm.textContent = partial ? "Registra parziali e sospendi" : `Chiudi selezionati (${selected.length})`;
-            document.getElementById("wg-close-outcome").textContent = partial
-                ? "I residui resteranno nel gruppo sospeso, pronti per la ripresa."
-                : selectionOutcome(rows, selected);
+            const hasPartial = cards.some(({checkbox, partialInput}) => checkbox.checked && partialInput?.checked);
+            confirm.textContent = hasPartial ? "Conferma avanzamenti" : `Chiudi selezionati (${selected.length})`;
+            const outcome = hasPartial && selected.length === rows.length ? "" : selectionOutcome(rows, selected);
+            document.getElementById("wg-close-outcome").textContent = hasPartial
+                ? [outcome, "I residui degli ordini parziali resteranno in sospeso."].filter(Boolean).join(" ")
+                : outcome;
         };
         select?.addEventListener("change", update);
         selectAll.addEventListener("change", () => {
             for (const {checkbox} of cards) checkbox.checked = selectAll.checked;
             update();
         });
-        for (const {checkbox} of cards) checkbox.addEventListener("change", update);
+        for (const {checkbox, partialInput} of cards) {
+            checkbox.addEventListener("change", update);
+            partialInput?.addEventListener("change", update);
+        }
         update();
     }
 

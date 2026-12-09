@@ -25,7 +25,7 @@ from app_odp.policy.decorator import require_active_perm
 
 from app_odp.routes_blueprint import main_bp
 from app_odp.services.acquisti_service import _parse_scorta_qrcode
-from app_odp.services.etichette_scorta_pdf import genera_etichette_scorta_pdf
+from app_odp.services.etichette_scorta_pdf import FORMATI_ETICHETTE_SCORTA, genera_etichette_scorta_pdf
 from app_odp.services.etichette_service import (
     _genera_etichetta_lotto,
     _print_label_png_to_windows_printer,
@@ -160,6 +160,7 @@ def stampa_etichette_scorta():
     if not csrf:
         csrf = session["etichette_scorta_csrf"] = secrets.token_urlsafe(32)
     testo = ""
+    formato = "100x70"
     errore = None
     richieste_scelta = {}
     richieste_scorta = {}
@@ -167,8 +168,12 @@ def stampa_etichette_scorta():
         if not secrets.compare_digest(csrf.encode(), request.form.get("csrf_token", "").encode()):
             abort(400)
         testo = request.form.get("codici", "")
+        formato = request.form.get("formato", formato)
         codici = [riga.strip() for riga in testo.splitlines() if riga.strip()]
-        if not codici:
+        if formato not in FORMATI_ETICHETTE_SCORTA:
+            errore = "Seleziona un formato di etichetta valido."
+            formato = "100x70"
+        elif not codici:
             errore = "Inserisci almeno un codice articolo."
         elif len(codici) > 100 or any(len(codice) > 200 for codice in codici):
             errore = "Inserisci al massimo 100 codici, con un massimo di 200 caratteri per codice."
@@ -178,31 +183,35 @@ def stampa_etichette_scorta():
                 if not errore and len(selezionati) == len(set(codici)):
                     dati = _dati_etichette_scorta(selezionati)
                     quantita_etichette = {}
-                    for _, _, qr, quantita, unita in dati.values():
-                        if qr in quantita_etichette or qr in richieste_scorta:
-                            continue
-                        if quantita is None:
-                            quantita_etichette[qr] = "n.d."
-                            continue
-                        if quantita == 0:
-                            campo = f"scorta_{qr}"
-                            valore = request.form.get(campo, "").strip()
-                            richieste_scorta[qr] = unita, valore
-                            quantita = (
-                                _parse_qty_decimal(valore)
-                                if len(valore) <= 24 and re.fullmatch(r"[0-9]+(?:[.,][0-9]+)?", valore)
-                                else None
-                            )
-                            if quantita is None:
-                                if campo in request.form:
-                                    errore = "Inserisci una quantità valida, pari o superiore a zero, per ogni articolo indicato."
+                    if formato == "100x70":
+                        for _, _, qr, quantita, unita in dati.values():
+                            if qr in quantita_etichette or qr in richieste_scorta:
                                 continue
-                        quantita_etichette[qr] = f"{_decimal_to_text(quantita)} {unita}".strip()
+                            if quantita is None:
+                                quantita_etichette[qr] = "n.d."
+                                continue
+                            if quantita == 0:
+                                campo = f"scorta_{qr}"
+                                valore = request.form.get(campo, "").strip()
+                                richieste_scorta[qr] = unita, valore
+                                quantita = (
+                                    _parse_qty_decimal(valore)
+                                    if len(valore) <= 24 and re.fullmatch(r"[0-9]+(?:[.,][0-9]+)?", valore)
+                                    else None
+                                )
+                                if quantita is None:
+                                    if campo in request.form:
+                                        errore = "Inserisci una quantità valida, pari o superiore a zero, per ogni articolo indicato."
+                                    continue
+                            quantita_etichette[qr] = f"{_decimal_to_text(quantita)} {unita}".strip()
 
                     if richieste_scorta.keys() <= quantita_etichette.keys():
                         pdf = genera_etichette_scorta_pdf(
-                            (codice, descrizione, quantita_etichette[qr], qr)
-                            for codice, descrizione, qr, _, _ in (dati[voce] for voce in codici)
+                            (
+                                (codice, descrizione, quantita_etichette.get(qr, ""), qr)
+                                for codice, descrizione, qr, _, _ in (dati[voce] for voce in codici)
+                            ),
+                            formato=formato,
                         )
                         risposta = send_file(
                             pdf, mimetype="application/pdf", as_attachment=True,
@@ -215,7 +224,7 @@ def stampa_etichette_scorta():
 
     stato = 400 if errore else 200
     return render_template(
-        "etichette_scorta.j2", codici=testo, errore=errore, csrf=csrf,
+        "etichette_scorta.j2", codici=testo, formato=formato, errore=errore, csrf=csrf,
         richieste_scelta=richieste_scelta, richieste_scorta=richieste_scorta,
     ), stato
 

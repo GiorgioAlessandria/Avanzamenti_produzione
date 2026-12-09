@@ -1737,16 +1737,13 @@ def mark_group_member_partial_closed(
     q_ok: str = "",
     q_nok: str = "",
     note: str = "",
+    keep_in_group: bool = True,
 ) -> None:
-    """
-    Registra una chiusura parziale di un membro gruppo.
-
-    Il membro non viene marcato Chiuso perché l'ordine resta lavorabile sulla
-    stessa fase con quantità residua. Lo stato sospeso impedisce che il gruppo
-    venga finalizzato erroneamente dopo una chiusura parziale.
-    """
+    """Registra il consuntivo del membro che conserva un residuo sulla stessa fase."""
     now_iso = _now_iso()
-    member.Status = GROUP_STATUS_SOSPESO
+    member.Status = GROUP_STATUS_SOSPESO if keep_in_group else GROUP_STATUS_SCIOLTO
+    if not keep_in_group:
+        member.DissolvedAt = now_iso
     member.SuspendedAt = now_iso
     member.ClosedAt = None
     _store_member_closure_quantities(member, q_ok=q_ok, q_nok=q_nok, note=note)
@@ -1932,7 +1929,7 @@ def available_orders_payload(policy, *, only_pianificata: bool = True, include_m
     return out
 
 
-def _tempo_ciclo_teorico_minuti(ordine, fase: str) -> int | None:
+def _tempo_ciclo_teorico_minuti(ordine, fase: str) -> float | None:
     raw = _kpi_active_value_from_list(
         getattr(ordine, "TempoPrevistoLavoraz", ""), getattr(ordine, "NumFase", ""), fase,
     )
@@ -1940,9 +1937,10 @@ def _tempo_ciclo_teorico_minuti(ordine, fase: str) -> int | None:
         minuti = _parse_qty_decimal(raw)
     except ValueError:
         return None
-    if minuti.is_finite() and minuti > 0:
-        return max(1, int(minuti.to_integral_value(rounding=ROUND_HALF_UP)))
-    return None
+    if not minuti.is_finite() or minuti <= 0:
+        return None
+    minuti = minuti.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return float(minuti) if minuti > 0 else None
 
 
 class WorkGroupHomeRow:

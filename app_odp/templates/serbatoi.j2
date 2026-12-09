@@ -266,6 +266,7 @@
   {% if tab == 'articoli' and can_produzione %}
   <details class="card mt-3"><summary class="card-header fw-semibold">Aggiungi articolo gestito</summary><form method="post" action="{{ operator_url_for('main.serbatoi_azione') }}" class="card-body row g-2">
    {{ hidden('articolo') }}{{ field('codice_oss','Codice ossidato') }}{{ field('codice_lav','Codice lavorato') }}{{ field('codice_spezzone','Codice spezzone') }}{{ field('descrizione','Descrizione') }}
+   {{ field('codice_cliente','Codice cliente per CQC',required=false) }}
    {{ field('fase_inizio','Prima fase LCT (opzionale)','number',required=false) }}{{ field('fase_fine','Ultima fase LCT (opzionale)','number',required=false) }}
    <p class="small text-body-secondary mb-0">Lasciando vuote le fasi si utilizzano la prima e l’ultima fase del ciclo ODP.</p><div class="col-12"><button class="btn btn-primary">Aggiungi al filtro</button></div>
   </form></details>
@@ -384,6 +385,15 @@
    <p class="small text-body-secondary">Lo scarico è calcolato in millimetri da quantità, lunghezza e sfrido per taglio. Il residuo resta disponibile nello stesso lotto.</p><div class="col-12"><button class="btn btn-primary">Scarica barre e carica spezzoni</button></div>
   </form></details>{% endif %}
  {% elif tab == 'articoli' %}
+  <p><strong>Codice cliente per CQC:</strong> {{ detail.codice_cliente or 'Da configurare' }}</p>
+  {% if can_produzione %}
+  <form class="row g-2 mb-3" method="post" action="{{ operator_url_for('main.serbatoi_azione') }}">
+   {{ hidden('codice_cliente') }}<input type="hidden" name="articolo_id" value="{{ detail.id }}">
+   {{ field('codice_cliente','Codice cliente per CQC','text',detail.codice_cliente or '',required=false) }}
+   <p class="small text-body-secondary mb-0">Nel CQC questo codice sostituisce il codice ossidato. Senza codice cliente non è possibile generare il certificato. Massimo 120 caratteri.</p>
+   <div class="col-12"><button class="btn btn-primary">Salva codice cliente</button></div>
+  </form>
+  {% endif %}
   <dl class="row"><dt class="col-sm-5">Ossidato</dt><dd class="col-sm-7">{{ detail.codice_oss }}</dd><dt class="col-sm-5">Lavorato</dt><dd class="col-sm-7">{{ detail.codice_lav }}</dd><dt class="col-sm-5">Spezzone</dt><dd class="col-sm-7">{{ detail.codice_spezzone }}</dd></dl>
   <p>{{ detail.descrizione }}</p><p>Fasi: {{ detail.fase_inizio or 'prima del ciclo' }} → {{ detail.fase_fine or 'ultima del ciclo' }}</p>
   {% if can_produzione %}<form method="post" action="{{ operator_url_for('main.serbatoi_azione') }}">{{ hidden('attivo') }}<input type="hidden" name="articolo_id" value="{{ detail.id }}"><button class="btn btn-outline-secondary">{{ 'Escludi dalle nuove acquisizioni' if detail.attivo else 'Includi nelle acquisizioni' }}</button></form>{% endif %}
