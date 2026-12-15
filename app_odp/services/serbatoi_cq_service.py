@@ -224,6 +224,8 @@ def contabilizza_ko(controllo, utente):
 def dati_cqc(cliente):
     rientri = Controllo.query.filter_by(cliente_id=cliente.id, fase="rientro").order_by(Controllo.id).all()
     conclusi = [r for r in rientri if r.risultati is not None]
+    if any(r.lotto_ko_id and not r.contabilizzato_il for r in conclusi):
+        raise s.SerbatoiError("Contabilizzare i pezzi KO del controllo di rientro prima di stampare il CQC.")
     lotti_cq = {r.lotto_id: r for r in conclusi}
     conformi_per_odp = Counter()
     for lotto in s.Lotto.query.filter_by(cliente_id=cliente.id, tipo="Materiale").filter(
@@ -234,7 +236,10 @@ def dati_cqc(cliente):
             origine = db.session.get(s.Lotto, origine.padre_id) if origine.padre_id else None
         if origine is not None:
             conformi_per_odp[lotti_cq[origine.id].produzione_id] += lotto.quantita
-    if sum(conformi_per_odp.values()) < cliente.quantita:
+    conformi = sum(conformi_per_odp.values())
+    if not conformi:
+        raise s.SerbatoiError("Nessun pezzo conforme verificato al rientro da certificare.")
+    if conformi < s.quantita_operativa_cliente(cliente):
         raise s.SerbatoiError("La quantità conforme verificata al rientro non copre ancora tutta la riga cliente.")
     fresature = []
     for produzione_id, quantita in sorted(conformi_per_odp.items(), key=lambda r: r[0] or 0):

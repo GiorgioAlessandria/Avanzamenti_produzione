@@ -403,7 +403,8 @@ def serbatoi_cqc(cliente_id):
         movimento = s.Movimento.query.filter_by(tipo="RIENTRO", destinazione_id=lotto.id).first()
         lotti.append((r, lotto.riferimento, movimento.ddt if movimento else ""))
     odp = [(f, s.record(s.Produzione, f.produzione_id).riferimento) for f in fresature]
-    return send_file(build_cqc_pdf(cliente, articolo, odp, lotti), mimetype="application/pdf",
+    return send_file(build_cqc_pdf(cliente, articolo, odp, lotti,
+                                   quantita_operativa=s.quantita_operativa_cliente(cliente)), mimetype="application/pdf",
                      as_attachment=not stampa, download_name=secure_filename(
                          f"{cliente.riferimento}_{cliente.id_riga}.pdf"
                      ))
@@ -422,17 +423,18 @@ def _url(**kwargs):
 
 def _riassunto_cliente(c, tempistiche, oggi):
     q = s.copertura(c)
-    status = "Da assegnare" if not q else "Coperto" if q >= c.quantita else "Parzialmente coperto"
+    obiettivo = s.quantita_operativa_cliente(c)
+    status = "Senza pezzi da proseguire" if not obiettivo else "Da assegnare" if not q else "Coperto" if q >= obiettivo else "Parzialmente coperto"
     stati = s.stati_cliente(c)
     fasi = _fasi_da_stati(stati)
-    fasi["da_assegnare"] = max(0, c.quantita - q)
+    fasi["da_assegnare"] = max(0, obiettivo - q)
     stati = {s.stato_visuale(label): quantita for label, quantita in stati.items()}
     codice = s.record(s.Articolo, c.articolo_id).codice_oss
-    scadenza = s.scadenza_cliente(c.consegna, codice, fasi, tempistiche, oggi) if not c.archiviato and fasi["spedito"] < c.quantita else None
+    scadenza = s.scadenza_cliente(c.consegna, codice, fasi, tempistiche, oggi) if not c.archiviato and fasi["spedito"] < obiettivo else None
     return {"id": c.id, "titolo": s.riferimento_cliente(c), "codice": codice, "scadenza": scadenza,
             "info": f"{c.cliente} · {status}", "copertura": status,
             "stato": "; ".join(f"{label}: {qty}" for label, qty in stati.items()) or "In attesa di assegnazione",
-            "quantita": f"{q} / {c.quantita}", "oggetto": c, "stati": stati, "fasi": fasi}
+            "quantita": f"{q} / {obiettivo}", "quantita_operativa": obiettivo, "oggetto": c, "stati": stati, "fasi": fasi}
 
 
 def _riga_barre(b, lotti, prezzo=None):
@@ -789,7 +791,7 @@ def serbatoi_page():
     selected = next((r for r in rows if not r.get("tab_dettaglio") and str(r["id"]) == request.args.get("id")), None)
     if tab == "clienti" and selected is None:
         storico_cliente = next((c for c in clienti if str(c.id) == request.args.get("id")), None)
-        if storico_cliente and riepilogo_cliente(storico_cliente.id)["fasi"]["spedito"] >= storico_cliente.quantita:
+        if storico_cliente and riepilogo_cliente(storico_cliente.id)["fasi"]["spedito"] >= riepilogo_cliente(storico_cliente.id)["quantita_operativa"]:
             selected = riepilogo_cliente(storico_cliente.id)
     if tab == "barre" and selected is None and request.args.get("id"):
         try:
@@ -903,7 +905,7 @@ def serbatoi_page():
                            gestione_cliente=gestione_cliente,
                            clienti_produzione=clienti_produzione,
                            odp_assegnabili=odp_assegnabili, odp_esclusi=odp_esclusi,
-                           articoli=articoli, clienti=[c for c in clienti if not c.archiviato and riepilogo_cliente(c.id)["fasi"]["spedito"] < c.quantita] if tab == "clienti" else clienti,
+                           articoli=articoli, clienti=[c for c in clienti if not c.archiviato and riepilogo_cliente(c.id)["fasi"]["spedito"] < riepilogo_cliente(c.id)["quantita_operativa"]] if tab == "clienti" else clienti,
                            produzioni=produzioni, lotti=lotti, barre=barre,
                            fornitori=lista_fornitori, trace=trace, docs=docs, ddt_modificabili=ddt_modificabili, impegni=impegni,
                            disponibilita=disponibilita, stati=stati, esclusi=avvisi,

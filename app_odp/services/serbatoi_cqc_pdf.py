@@ -10,7 +10,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Image, KeepInFrame, LongTable, Paragraph, SimpleDocTemplate, Spacer, TableStyle
 
 
-def build_cqc_pdf(cliente, articolo, fresature, rientri):
+def build_cqc_pdf(cliente, articolo, fresature, rientri, *, quantita_operativa=None):
     codice_cliente = str(getattr(articolo, "codice_cliente", "") or "").strip()
     if not codice_cliente:
         raise ValueError("Configurare il codice cliente dell'articolo nei Parametri serbatoi prima di generare il CQC.")
@@ -47,6 +47,9 @@ def build_cqc_pdf(cliente, articolo, fresature, rientri):
         testo(f"Quantità ordine cliente: {cliente.quantita} pz"),
         Spacer(1, 2 * mm),
     ]
+
+    if quantita_operativa is not None and quantita_operativa < cliente.quantita:
+        storia.insert(-1, testo(f"Quantità al netto degli scarti: {quantita_operativa} pz"))
 
     for nome, righe in (
         ("Fresatura", [(c, f"ODP {ref}") for c, ref in fresature]),

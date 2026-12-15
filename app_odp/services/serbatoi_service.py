@@ -592,7 +592,7 @@ def sincronizza(*, includi_barre=True):
         elif c.saldo_erp != q:
             shipped = sum(l.quantita for l in Lotto.query.filter_by(cliente_id=c.id, stato="Spedito"))
             c.saldo_erp = q
-            if q != c.quantita - shipped:
+            if q not in {max(0, c.quantita - shipped), max(0, quantita_operativa_cliente(c) - shipped)}:
                 c.anomalia = f"Saldo ERP aggiornato a {q}: verificare il fabbisogno iniziale e le spedizioni locali."
             count += 1
     for row in InputOdp.query.all():
@@ -680,6 +680,32 @@ def riferimento_cliente(c):
     return f"{c.riferimento} · riga {c.id_riga} · Consegna {consegna}"
 
 
+def quantita_operativa_cliente(c):
+    # La quantità iniziale del lotto di scarto sopravvive allo scarico contabile dei KO.
+    scarti = db.session.query(func.coalesce(func.sum(Lotto.iniziale), 0)).filter_by(
+        cliente_id=c.id, tipo="Materiale", stato="Scarto"
+    ).scalar()
+    # I KO LCT appartengono all'ODP. Attribuire solo la capacità persa sugli
+    # impegni cliente, nell'ordine già usato per assegnare i pezzi conformi.
+    for produzione_id, in db.session.query(Impegno.produzione_id).filter_by(cliente_id=c.id).distinct():
+        perdite = db.session.query(func.coalesce(func.sum(Lotto.iniziale), 0)).filter_by(
+            produzione_id=produzione_id, cliente_id=None, tipo="Materiale", stato="Scarto"
+        ).scalar()
+        if not perdite:
+            continue
+        capacita = capacita_produzione(record(Produzione, produzione_id))
+        capacita_senza_scarti = capacita + perdite
+        for impegno in Impegno.query.filter_by(produzione_id=produzione_id).order_by(Impegno.id):
+            residuo = impegno.quantita - impegno.realizzata
+            con_scarti = min(residuo, capacita)
+            senza_scarti = min(residuo, capacita_senza_scarti)
+            if impegno.cliente_id == c.id:
+                scarti += senza_scarti - con_scarti
+            capacita -= con_scarti
+            capacita_senza_scarti -= senza_scarti
+    return max(0, c.quantita - scarti)
+
+
 def copertura(c):
     q = sum(l.quantita for l in Lotto.query.filter_by(cliente_id=c.id, tipo="Materiale")
             if l.stato not in ("Scarto", "Consumato"))
@@ -708,7 +734,7 @@ def stati_cliente(c):
 def verifica_assegnazione_produzione(c, p):
     if c.archiviato:
         raise SerbatoiError("Ordine cliente archiviato: disponibile soltanto per consultazione.")
-    q = c.quantita
+    q = quantita_operativa_cliente(c)
     live = db.session.get(InputOdp, (p.id_documento,p.id_riga))
     if live is None:
         raise SerbatoiError("ODP non più presente negli ordini aperti: per materiale già prodotto usare il magazzino.")
@@ -724,7 +750,7 @@ def verifica_assegnazione_produzione(c, p):
     if p.articolo_id != c.articolo_id:
         raise SerbatoiError("Articoli non compatibili.")
     free = capacita_produzione(p) - sum(quote_future(p).values())
-    if q > free or q > c.quantita - copertura(c):
+    if q <= 0 or q > free:
         raise SerbatoiError("Quantità superiore al fabbisogno cliente o alla capacità ODP libera. Per materiale già prodotto usare l'assegnazione da magazzino.")
     return free
 
@@ -733,7 +759,7 @@ def assegna_produzione(cliente_id, produzione_id, utente):
     c = blocca(record(Cliente, cliente_id))
     p = blocca(record(Produzione, produzione_id))
     verifica_assegnazione_produzione(c, p)
-    q = c.quantita
+    q = quantita_operativa_cliente(c)
     db.session.add(Impegno(cliente_id=c.id, produzione_id=p.id, quantita=q, realizzata=0))
     p.avviso_sgancio = ""
     movimento("IMPEGNO_ODP", q, utente, produzione=p, note=f"Cliente #{c.id}")
@@ -749,7 +775,7 @@ def assegna_magazzino(cliente_id, lotto_id, quantita, utente):
         raise SerbatoiError("Selezionare materiale libero e compatibile con l'ordine cliente.")
     if l.stato not in ("Grezzo", "Lavorato", "Ossidato"):
         raise SerbatoiError("Lo stato del materiale non consente l'assegnazione diretta.")
-    if q > c.quantita - copertura(c):
+    if q > quantita_operativa_cliente(c) - copertura(c):
         raise SerbatoiError("Quantità superiore al fabbisogno ancora da coprire.")
     result = sposta(l, q, l.stato, l.ubicazione, utente, "ASSEGNAZIONE", cliente_id=c.id)
     if l.produzione_id:
@@ -782,10 +808,14 @@ def libera_materiale(lotto_id, quantita, utente):
 
 
 def quantita_da_tracciare(p):
-    eccedenza = db.session.query(db.func.sum(Movimento.quantita)).filter_by(
-        produzione_id=p.id, tipo="SOVRAPRODUZIONE_LCT"
-    ).scalar() or 0
-    return p.quantita + eccedenza
+    variazioni = dict(
+        db.session.query(Movimento.tipo, db.func.sum(Movimento.quantita))
+        .filter(Movimento.produzione_id == p.id)
+        .filter(Movimento.tipo.in_(("SOVRAPRODUZIONE_LCT", "QUANTITA_NON_LAVORATA_LCT")))
+        .group_by(Movimento.tipo)
+        .all()
+    )
+    return p.quantita + variazioni.get("SOVRAPRODUZIONE_LCT", 0) - variazioni.get("QUANTITA_NON_LAVORATA_LCT", 0)
 
 
 def disponibilita_prelievo_spezzoni(p):
@@ -933,7 +963,7 @@ def rettifica_completamento(p, q_ok, q_ko, note, utente):
 
 
 def evento_lct(ordine, *, tipo, operazione, fase, utente, q_ok=0, q_nok=0, finale=False,
-               consenti_sovrapproduzione=False):
+               consenti_sovrapproduzione=False, quantita_non_lavorata=0):
     p = acquisisci_odp(ordine)
     if p is None:
         return
@@ -945,7 +975,11 @@ def evento_lct(ordine, *, tipo, operazione, fase, utente, q_ok=0, q_nok=0, final
         return
     key = hashlib.sha256(json.dumps([operazione, ordine.IdDocumento, ordine.IdRiga, fase, tipo]).encode()).hexdigest()
     good, bad = intero(q_ok, zero=True), intero(q_nok, zero=True)
-    payload = json.dumps([good, bad, finale], separators=(",", ":"))
+    non_lavorata = intero(quantita_non_lavorata, zero=True)
+    dati_evento = [good, bad, finale]
+    if non_lavorata:
+        dati_evento.append(non_lavorata)
+    payload = json.dumps(dati_evento, separators=(",", ":"))
     previous = Evento.query.filter_by(chiave=key).first()
     if previous:
         if previous.dati != payload:
@@ -957,7 +991,9 @@ def evento_lct(ordine, *, tipo, operazione, fase, utente, q_ok=0, q_nok=0, final
         return
     working = lotti_produzione(p, "In lavorazione")
     available = sum(l.quantita for l in working)
-    eccedenza = good + bad - available
+    eccedenza = good + bad + non_lavorata - available
+    if non_lavorata and (not finale or eccedenza > 0):
+        raise SerbatoiError("Quantità non lavorata superiore al residuo di produzione Serbatoi.")
     if eccedenza > 0:
         if not (finale and consenti_sovrapproduzione):
             raise SerbatoiError("Conferma LCT superiore al materiale ancora in lavorazione Serbatoi.")
@@ -978,6 +1014,9 @@ def evento_lct(ordine, *, tipo, operazione, fase, utente, q_ok=0, q_nok=0, final
         return
     # Il lotto di lavorazione è unico; le origini multiple restano nei consumi ODP.
     l = working[0]
+    if non_lavorata:
+        l.quantita -= non_lavorata
+        movimento("QUANTITA_NON_LAVORATA_LCT", non_lavorata, utente, origine=l, produzione=p)
     if bad:
         sposta(l, bad, "Scarto", "Bernardi", utente, "SCARTO_LCT")
     if fase == p.fase_fine:
